@@ -3,14 +3,15 @@
 This is the layout of the repository for the Portfull project. This can be referenced to understand the structure of the project and where to find specific files and directories.
 
 ```
-portfull (root)
-├── app
+portfull                            (repository root)
+├── app                             (flask backend)
 │   ├── tests
-|   ├── venv
+|   ├── venv                        (python virtual environment)
+|   ├── requirements.txt
 |   └── app.py
 |
-├── docs
-├── web
+├── docs                            (documentation)
+├── web                             (HTML5 frontend)
 |
 ├── .env.example
 ├── .gitignore
