@@ -1,2 +1,45 @@
+# Environment variables and secrets
 .env
+.env.*
 !.env.example
+!.env.*.example
+
+# Python virtual environments
+.venv/
+venv/
+**/venv/
+**/.venv/
+
+# Python bytecode and caches
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.python-version
+
+# Flask and local runtime files
+instance/
+.flaskenv
+*.log
+
+# SQLite databases used by the MVP
+*.db
+*.sqlite
+*.sqlite3
+
+# Test, coverage, and tooling output
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
