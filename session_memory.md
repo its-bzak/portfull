@@ -7,7 +7,8 @@ Current development context for Portfull. Verify against the codebase and Git st
 ## Current state
 
 - The client status page skeleton was merged into `main` as PR #2 (`066e074`). Work continues on `feature/database-models`, which was created from that commit.
-- Docker Desktop is not installed yet. This machine is AMD64 (Intel i7-13700H), has WSL 2 (Ubuntu) and a running hypervisor, and has ODBC Driver 17 and 18 for SQL Server.
+- **Feature in progress:** run SQL Server locally and connect the app to it. Goal, scope and definition of done are in `agent_plan.md`. No code has been written for it yet.
+- Docker Desktop 4.101.0 is installed per user (in `AppData\Local\Programs\DockerDesktop`). Engine 29.10.1 runs on linux/amd64 with the WSL 2 backend, and `hello-world` ran. This machine is AMD64 (Intel i7-13700H) and has ODBC Driver 17 and 18 for SQL Server.
 - `app/app.py` serves `web/` at the site root (`/` returns `index.html`). `app/requirements.txt` pins Flask 3.1.3 and pytest 9.2.0.
 - `web/` is the client status page: two-pane layout, with written progress (milestone stepper, latest note, next steps) on the left and the activity feed on the right. It renders `demo-data.js` until the API exists. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
 - `app/tests/test_routes.py` has 4 passing route and MIME tests. `pytest.ini` is at the root.
@@ -55,7 +56,6 @@ Current development context for Portfull. Verify against the codebase and Git st
 ## Housekeeping found
 
 - Fixed on `feature/ui-skeleton`: the README install path, `repository.md`, and the stale CLAUDE.md §11 notes. `.venv/` was created at the root; deleting `app/venv/` is left to the user.
-- `.env.example` is missing `GITHUB_WEBHOOK_SECRET`, which `CLAUDE.md` §4 lists as required. Add it when the webhook endpoint is built.
 
 ## .gitignore audit (2026-12-05)
 

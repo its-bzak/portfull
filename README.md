@@ -198,19 +198,32 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 
 ## Running locally
 
-> Setup instructions will be finalized as the MVP infrastructure is completed.
+There's no hosted demo yet; it's planned for the MVP. The quickest way to look at Portfull is to run it locally. It takes a couple of minutes and needs no database, Docker or accounts, and the page shows sample data for the Acme Bakery demo.
+
+**Prerequisites:** Git and Python 3.10 or newer.
 
 ```bash
 git clone https://github.com/its-bzak/portfull.git
 cd portfull
 
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 
 pip install -r app/requirements.txt
 ```
 
-Start the app and open http://127.0.0.1:5000 to see the client status page. Until the API and live updates are built, the page shows sample data for the Acme Bakery demo.
+The activation command depends on your shell:
+
+| Shell | Command |
+|---|---|
+| macOS / Linux | `source .venv/bin/activate` |
+| Windows PowerShell | `.venv\Scripts\Activate.ps1` |
+| Windows Command Prompt | `.venv\Scripts\activate.bat` |
+| Git Bash on Windows | `source .venv/Scripts/activate` |
+
+If PowerShell says running scripts is disabled, allow local scripts for your account once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again.
+
+Start the app and open http://127.0.0.1:5000 to see the client status page. Until the API and live updates are built, the page shows sample data.
 
 ```bash
 flask --app app/app.py run --debug
@@ -222,11 +235,11 @@ Run the tests from the repository root:
 pytest
 ```
 
-Portfull also needs a running SQL Server instance (for example, the official SQL Server Docker image) and the Microsoft ODBC Driver for SQL Server. To receive webhooks locally, forward GitHub's deliveries to your machine with a tunnel.
+The app doesn't need SQL Server, Docker or a webhook tunnel yet. They become required as the database and webhook features are built, and their setup will be documented here.
 
 ### Configuration
 
-Portfull uses environment variables for configuration. Never commit secrets or access tokens.
+Portfull uses environment variables for configuration. Never commit secrets or access tokens. The current app doesn't read any of these yet; each one is needed by an upcoming feature.
 
 | Variable | Purpose |
 |---|---|
