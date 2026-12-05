@@ -131,6 +131,7 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 | Database | SQL Server | It's the production database, so there's no migration later and the schema is designed for it from the start |
 | ORM and migrations | SQLAlchemy + Alembic | Versioned, reviewable schema changes instead of hand-edited tables |
 | Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
+| Frontend serving | Flask serves the static files in `web/` | One origin for the page, the API and Socket.IO; no frontend build step |
 | Authentication | Public demo without login | Interviewers and visitors can explore immediately |
 | Project progress | Manually maintained notes | Separates client-facing communication from raw technical activity |
 | Summaries | Manual for now, AI later | The client view works without AI; generated summaries are an enhancement, not a dependency |
@@ -204,9 +205,21 @@ git clone https://github.com/its-bzak/portfull.git
 cd portfull
 
 python -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
-pip install -r requirements.txt
+pip install -r app/requirements.txt
+```
+
+Start the app and open http://127.0.0.1:5000 to see the client status page. Until the API and live updates are built, the page shows sample data for the Acme Bakery demo.
+
+```bash
+flask --app app/app.py run --debug
+```
+
+Run the tests from the repository root:
+
+```bash
+pytest
 ```
 
 Portfull also needs a running SQL Server instance (for example, the official SQL Server Docker image) and the Microsoft ODBC Driver for SQL Server. To receive webhooks locally, forward GitHub's deliveries to your machine with a tunnel.
