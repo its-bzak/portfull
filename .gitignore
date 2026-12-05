@@ -18,14 +18,16 @@ __pycache__/
 .python-version
 
 # Flask and local runtime files
+# (.flaskenv is not ignored: Flask expects it to be committed, and it holds
+# only non-secret CLI settings. Secrets belong in .env.)
 instance/
-.flaskenv
 *.log
 
-# SQLite databases used by the MVP
-*.db
-*.sqlite
-*.sqlite3
+# SQL Server data and backup files (a .bak can contain real client data)
+*.mdf
+*.ldf
+*.ndf
+*.bak
 
 # Test, coverage, and tooling output
 .pytest_cache/
@@ -35,6 +37,16 @@ htmlcov/
 .tox/
 .nox/
 coverage.xml
+.mypy_cache/
+.ruff_cache/
+.pyright/
+
+# Python build and packaging output
+build/
+dist/
+pip-wheel-metadata/
+*.egg
+*.egg-info/
 
 # Editors and operating systems
 .vscode/
@@ -43,3 +55,7 @@ coverage.xml
 *.swo
 .DS_Store
 Thumbs.db
+desktop.ini
+
+# Claude Code personal settings (.claude/settings.json is shared and committed)
+.claude/settings.local.json
