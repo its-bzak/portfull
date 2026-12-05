@@ -1,0 +1,226 @@
+# CLAUDE.md
+
+## 1. Project Overview
+
+**Project:** Portfull
+
+**Purpose:** A real-time project status dashboard that turns GitHub activity (commits, pull requests, issues, CI status) into a plain-English, client-facing status page. It lets non-technical clients see how their project is progressing without a GitHub account or knowing what a pull request is.
+
+**Target users:**
+- Freelance developers and small agencies who want to keep clients informed.
+- Their non-technical clients, who view a read-only status page.
+- Recruiters and interviewers exploring the public demo (no login).
+
+**Current status:** MVP (in development). The Flask skeleton exists; the MVP features are not built yet.
+
+**Primary goals:**
+- Turn real GitHub activity into a live, client-facing status page.
+- Build the core pipeline on the production architecture from day one: GitHub webhooks → Flask → SQL Server → Socket.IO → browser.
+- Document engineering decisions and trade-offs clearly (README, ADRs), since this is also a portfolio project.
+
+## 2. Technology Stack
+
+- **Language:** Python 3 (backend), JavaScript (frontend)
+- **Frontend:** Plain HTML, CSS and JavaScript in `web/`, with the Socket.IO client for live updates. No frontend framework.
+- **Backend:** Flask, Flask-SocketIO
+- **Database:** Microsoft SQL Server (local instance in Docker; hosted instance for the demo)
+- **ORM:** SQLAlchemy, with Alembic for migrations (SQL Server driver: pyodbc + Microsoft ODBC Driver for SQL Server)
+- **Package manager:** pip with a virtual environment (`.venv`)
+- **Testing:** pytest
+- **Infrastructure:** Docker for local SQL Server; a tunnel to forward GitHub webhooks to a local server; GitHub Actions CI planned for V1
+
+Use the existing technology stack unless explicitly instructed otherwise.
+Do not introduce new dependencies without evaluating whether they are necessary.
+
+## 3. Architecture
+
+Portfull is event-driven. GitHub pushes activity to Portfull through webhooks, Portfull stores it in SQL Server, and Socket.IO pushes it to every browser viewing that project. When a repository is connected, its recent history is loaded once through the GitHub REST API, because webhooks only report new events.
+
+```text
+GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfill)── GitHub
+                          │
+                          │  verify signature, dedupe by delivery ID
+                          V
+                     SQL Server ──► Socket.IO ──► Client Dashboard
+```
+
+Key architectural principles:
+- Build the parts that define the product (SQL Server, webhooks, live updates) properly from day one; defer the parts that don't (auth, AI summaries).
+- Never trust a webhook until its signature is verified; process every delivery idempotently.
+- Keep raw technical activity (events) separate from client-facing communication (progress notes, next steps).
+
+Important architectural decisions:
+- **SQL Server from day one** — it is the production database (and matches the target employer's stack), so no throwaway SQLite migration later.
+- **Webhooks, not polling** — real-time updates are the product; polling would only approximate them and burn API rate limits. REST is used only for the one-time backfill (and a reconciliation job in V1).
+- **No authentication in the MVP** — the public demo must be explorable instantly. GitHub OAuth (developers) and magic links (clients) arrive in V1.
+- **Manual progress notes in the MVP** — AI-generated summaries are a V1 exploration, not a dependency.
+
+## 4. Project Structure
+
+```text
+portfull/
+├── app/                  # Flask backend
+│   ├── app.py            # Flask entry point (currently a hello-world route)
+│   └── requirements.txt  # Python dependencies (currently empty)
+├── web/                  # Frontend: index.html, index.js, styles.css (currently empty)
+├── .env.example          # Required environment variables (no real values)
+├── repository.md         # Repository layout notes
+├── README.md             # Product overview, roadmap, design decisions
+├── CLAUDE.md             # This file: permanent project rules
+└── session_memory.md     # Current development context between sessions
+```
+
+Planned, not yet created: `app/tests/` (pytest), `docs/` (architecture, setup, ADRs), Alembic `migrations/`.
+
+Important files:
+- `app/app.py` - Flask application entry point
+- `README.md` - Source of truth for MVP/V1 scope, roadmap and trade-offs
+- `.env.example` - Every environment variable the app needs: `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `SECRET_KEY`
+
+## 5. Development Commands
+
+```bash
+# Install dependencies
+python -m venv .venv
+source .venv/bin/activate
+pip install -r app/requirements.txt
+
+# Start development server
+flask --app app/app.py run --debug
+# (Once Flask-SocketIO is added, start the app with socketio.run(app) instead,
+#  so WebSocket connections work.)
+
+# Build
+# Not applicable (no build step; the frontend is static files)
+
+# Run tests
+pytest            # once app/tests/ exists
+
+# Run linting
+# Not configured yet
+
+# Type checking
+# Not configured yet
+```
+
+Prefer targeted tests during development. Run the relevant full validation suite before completing substantial changes.
+
+## 6. Coding Standards
+
+- Follow the existing conventions in the codebase.
+- Prefer simple, readable, maintainable implementations.
+- Use descriptive variable and function names.
+- Avoid unnecessary abstractions and premature optimization.
+- Keep functions and modules focused.
+- Handle errors explicitly.
+- Avoid duplicating existing functionality.
+- Add comments to explain why, not merely what.
+- Do not silently swallow errors.
+- Maintain backward compatibility unless instructed otherwise.
+
+Python and Flask conventions:
+- Follow PEP 8; use type hints on new functions.
+- Read configuration from environment variables, never from hardcoded values.
+- Keep route handlers thin: put GitHub, database and Socket.IO logic in separate modules.
+- Store all timestamps in UTC.
+
+JavaScript conventions:
+- Plain ES modules, no framework or build step.
+- Keep DOM rendering separate from Socket.IO event handling.
+
+## 7. Development Principles
+
+When implementing changes:
+
+1. Understand the existing implementation before modifying it.
+2. Inspect related files and dependencies.
+3. Identify potential side effects.
+4. Prefer minimal changes over unnecessary refactoring.
+5. Follow existing architectural patterns.
+6. Avoid unrelated changes.
+7. Explain significant design decisions.
+8. Update documentation when behavior or architecture changes.
+
+For complex tasks:
+- Explore before implementing.
+- Present a plan before making substantial architectural changes.
+- Identify assumptions and ask questions when requirements are unclear.
+- Break large tasks into smaller, verifiable steps.
+
+## 8. Testing Requirements
+
+- Write tests for new functionality.
+- Update tests when existing behavior changes.
+- Test edge cases and failure scenarios.
+- Do not modify tests simply to make failing code pass.
+- Do not claim tests passed unless they were actually executed.
+- Report tests that could not be run.
+
+Webhook handling must be tested for at least: a valid delivery, a missing or invalid signature, a duplicate delivery ID, and each supported event type.
+
+## 9. Git Conventions
+
+- Do not overwrite unrelated user changes.
+- Do not force-push unless explicitly authorized.
+- Do not commit secrets or credentials.
+- Use descriptive commit messages.
+- Keep commits focused on one logical change.
+- Do not commit or push unless requested.
+
+Commit messages use a type prefix: `feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`. Work on a branch and open a pull request into `main`; never commit directly to `main`.
+
+## 10. Important Constraints
+
+**Never:**
+- Store or act on a webhook payload before its `X-Hub-Signature-256` signature is verified.
+- Replace webhooks with polling, or SQL Server with another database, without explicit approval.
+- Change the database schema by hand; every schema change goes through an Alembic migration.
+- Add MVP-out-of-scope features (authentication, AI summaries, multi-client support) unless asked.
+
+**Always:**
+- Verify webhook signatures against the raw request body using a constant-time comparison (`hmac.compare_digest`).
+- Deduplicate webhook deliveries by the `X-GitHub-Delivery` ID (unique constraint in the database).
+- Add any new environment variable to `.env.example` and the README configuration table.
+- Update the README (and the relevant ADR) when scope, architecture or setup changes.
+
+Security:
+- Never expose API keys, passwords, tokens, or secrets.
+- Never hardcode credentials.
+- Validate untrusted inputs.
+- Follow existing authentication and authorization patterns.
+
+## 11. Known Issues and Gotchas
+
+- **`requirements.txt` location:** it lives in `app/` and is currently empty, but the README's setup steps say `pip install -r requirements.txt` from the repo root. Fix one or the other when dependencies are added.
+- **`repository.md` is ahead of reality:** it lists `docs/`, `app/tests/` and `app/venv/`, which don't exist yet. The virtual environment belongs at the repo root as `.venv/` (already gitignored), not committed under `app/`.
+- **Webhook signatures** must be computed over the raw body (`request.get_data()`), not re-serialized JSON, or verification fails.
+- **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
+- **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.
+- **SQL Server driver:** pyodbc needs the Microsoft ODBC Driver for SQL Server installed on the machine; use `NVARCHAR` for text from GitHub (names, commit messages) so non-ASCII characters survive.
+- **Local webhooks** need a tunnel so GitHub can reach the local server; the tunnel URL changes between sessions on most free tunnels, so the webhook URL on the demo repos may need updating.
+
+## 12. Documentation
+
+Additional documentation (planned; create these as the MVP is built):
+- `docs/architecture.md` - Architecture details
+- `docs/setup.md` - Environment setup (Docker SQL Server, ODBC driver, tunnel)
+- `docs/decisions/` - Architecture decision records
+
+Until then, `README.md` is the source of truth for scope, architecture and trade-offs.
+
+Read relevant documentation before making changes to the corresponding systems.
+
+## 13. Session Continuity
+
+Current development context is maintained in:
+
+`session_memory.md`
+
+At the beginning of a new session:
+- Read `session_memory.md` if it exists.
+- Verify its information against the current codebase and Git state.
+- Use it as historical context, not as unquestionable truth.
+
+At the end of a substantial session:
+- Update `session_memory.md` with progress, decisions, discoveries, and outstanding work.
+- Keep permanent project rules in this file (`CLAUDE.md`), not in session memory.
