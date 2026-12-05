@@ -7,13 +7,23 @@ Current development context for Portfull. Verify against the codebase and Git st
 ## Current state
 
 - The client status page skeleton was merged into `main` as PR #2 (`066e074`). Work continues on `feature/database-models`, which was created from that commit.
-- **Feature in progress:** run SQL Server locally and connect the app to it. Goal, scope and definition of done are in `agent_plan.md`. No code has been written for it yet.
+- **Feature in progress:** run SQL Server locally and connect the app to it (`agent_plan.md`). It's **implemented, verified and committed on `feature/database-models`**, and in review as a pull request into `main`:
+  - `compose.yaml` runs SQL Server 2022 plus a one-shot `create-database` step.
+  - `app/database.py` provides a lazy engine and `check_connection()`.
+  - `app/tests/test_database.py` has 4 unit tests and 1 integration test, which is skipped without `DATABASE_URL`.
+  - New `docs/setup.md`.
+  - The user's own `.env` now has `MSSQL_SA_PASSWORD` and `DATABASE_URL`, and the `portfull` stack runs on it: `sqlserver` is healthy, `pytest -m database` passes, and the full suite has 9 passed.
+  - The SA password was rotated once with `docker compose down -v`, because the first one was shown in a Compose parse error.
+  - `docs/setup.md` gained a password generator, an SSMS connection section, and troubleshooting for `Login failed` and doubled quotes in `.env`.
 - Docker Desktop 4.101.0 is installed per user (in `AppData\Local\Programs\DockerDesktop`). Engine 29.10.1 runs on linux/amd64 with the WSL 2 backend, and `hello-world` ran. This machine is AMD64 (Intel i7-13700H) and has ODBC Driver 17 and 18 for SQL Server.
-- `app/app.py` serves `web/` at the site root (`/` returns `index.html`). `app/requirements.txt` pins Flask 3.1.3 and pytest 9.2.0.
+- A local **SQL Server Express** instance (`MSSQL$SQLEXPRESS`) is also running on this machine. It doesn't use port 1433, so it doesn't conflict with the container.
+- `app/app.py` serves `web/` at the site root (`/` returns `index.html`). `app/requirements.txt` pins Flask 3.1.3, SQLAlchemy 2.1.10, pyodbc 5.5.0, python-dotenv 1.2.4 and pytest 9.2.0. Python 3.11+ is required.
 - `web/` is the client status page: two-pane layout, with written progress (milestone stepper, latest note, next steps) on the left and the activity feed on the right. It renders `demo-data.js` until the API exists. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
-- `app/tests/test_routes.py` has 4 passing route and MIME tests. `pytest.ini` is at the root.
+- `app/tests/test_routes.py` has 4 passing route and MIME tests. `pytest.ini` is at the root and registers the `database` marker.
 - `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
-- No database, models, migrations, webhook endpoint or Socket.IO code yet. Not deployed yet.
+- No models, migrations, webhook endpoint or Socket.IO code yet. Not deployed yet.
+- **Next feature:** Schema v1, meaning SQLAlchemy models and the first Alembic migration, on its own branch.
+  - Remember SQL Server allows only one NULL in a UNIQUE column. Use a separate `webhook_deliveries` table keyed by `X-GitHub-Delivery` rather than a nullable unique `delivery_id` on events, because backfilled events have no delivery ID.
 
 ## UI skeleton (2026-12-05)
 

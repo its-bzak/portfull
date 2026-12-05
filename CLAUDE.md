@@ -61,8 +61,11 @@ Important architectural decisions:
 portfull/
 ├── app/                  # Flask backend
 │   ├── app.py            # Flask entry point; serves web/ at the site root
+│   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), check_connection()
 │   ├── requirements.txt  # Python dependencies (runtime and test)
-│   └── tests/            # pytest tests
+│   └── tests/            # pytest tests; conftest.py loads .env
+├── docs/
+│   └── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
 ├── web/                  # Frontend: static files served by Flask
 │   ├── index.html        # Client status page markup
 │   ├── index.js          # Entry module: chooses the data source, calls render.js
@@ -71,20 +74,22 @@ portfull/
 │   ├── demo-data.js      # Sample Acme Bakery data, shaped like the planned API
 │   ├── styles.css        # Design tokens (GitHub Primer light) and component styles
 │   └── favicon.svg
-├── pytest.ini            # Test paths; puts app/ on sys.path
+├── compose.yaml          # Local SQL Server 2022 + one-shot create-database step
+├── pytest.ini            # Test paths; puts app/ on sys.path; `database` marker
 ├── .env.example          # Required environment variables (no real values)
 ├── repository.md         # Repository layout notes
 ├── README.md             # Product overview, roadmap, design decisions
 ├── CLAUDE.md             # This file: permanent project rules
+├── agent_plan.md         # Goal, scope and definition of done for the feature in progress
 └── session_memory.md     # Current development context between sessions
 ```
 
-Planned, not yet created: `docs/` (architecture, setup, ADRs), Alembic `migrations/`.
+Planned, not yet created: `docs/architecture.md`, `docs/decisions/` (ADRs), Alembic `migrations/`.
 
 Important files:
 - `app/app.py` - Flask application entry point
 - `README.md` - Source of truth for MVP/V1 scope, roadmap and trade-offs
-- `.env.example` - Every environment variable the app needs: `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `SECRET_KEY`
+- `.env.example` - Every environment variable the app needs: `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `MSSQL_SA_PASSWORD`, `SECRET_KEY`
 
 ## 5. Development Commands
 
@@ -93,6 +98,9 @@ Important files:
 python -m venv .venv
 source .venv/bin/activate
 pip install -r app/requirements.txt
+
+# Start the local SQL Server (needs .env; see docs/setup.md)
+docker compose up -d          # stop with: docker compose down (keeps data)
 
 # Start development server
 flask --app app/app.py run --debug
@@ -104,6 +112,7 @@ flask --app app/app.py run --debug
 
 # Run tests
 pytest            # from the repo root; config in pytest.ini
+pytest -m database   # only the tests that need SQL Server (skipped without DATABASE_URL)
 
 # Run linting
 # Not configured yet
@@ -207,13 +216,18 @@ Security:
 - **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
 - **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.
 - **SQL Server driver:** pyodbc needs the Microsoft ODBC Driver for SQL Server installed on the machine; use `NVARCHAR` for text from GitHub (names, commit messages) so non-ASCII characters survive.
+- **pyodbc only loads with an ODBC driver manager:** on macOS and Linux it needs unixODBC. So `app.py` must not import `database.py` until a feature needs it, and unit tests must never build a real `mssql+pyodbc` engine; otherwise the app and tests break for anyone without the driver.
+- **Use `127.0.0.1` in `DATABASE_URL`, not `localhost`:** on Windows `localhost` resolves to IPv6 `::1` first, and the container is published on IPv4 only, so connections time out.
+- **The SA password is set once:** SQL Server applies `MSSQL_SA_PASSWORD` only when its volume is created. After a change, the health check fails ("Password did not match"); reset with `docker compose down -v` (deletes data).
+- **`docker compose up -d --wait` exits with 1** because the one-shot `create-database` service exits. Use `docker compose up -d`, then `docker compose ps -a`.
+- **Never put `DATABASE_URL` in logs or error messages:** it contains the password.
 - **Local webhooks** need a tunnel so GitHub can reach the local server; the tunnel URL changes between sessions on most free tunnels, so the webhook URL on the demo repos may need updating.
 
 ## 12. Documentation
 
 Additional documentation (planned; create these as the MVP is built):
 - `docs/architecture.md` - Architecture details
-- `docs/setup.md` - Environment setup (Docker SQL Server, ODBC driver, tunnel)
+- `docs/setup.md` - Environment setup (Docker SQL Server, ODBC driver; tunnel to come). Created.
 - `docs/decisions/` - Architecture decision records
 
 Until then, `README.md` is the source of truth for scope, architecture and trade-offs.

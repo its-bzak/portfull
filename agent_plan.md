@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** Run SQL Server locally and connect the app to it
 **Branch:** `feature/database-models`
-**Status:** Planned, not started
+**Status:** Implemented and verified; in review (pull request into `main`)
 **Last updated:** 2026-12-05
 
 ## Goal
@@ -50,15 +50,16 @@ These are the next features, in order, each in its own PR:
 
 ## Done when
 
-- [ ] `docker compose up -d` gives a ready `portfull` database with no manual SQL.
-- [ ] With `.env` filled in, the integration test connects and runs `SELECT 1`.
-- [ ] `pytest` passes on a machine without Docker; the integration test is skipped, not failed.
-- [ ] The app still starts and serves the sample-data page with no database running, so interviewers can run it without Docker.
-- [ ] No secrets in Git; every new variable is in `.env.example` and the README configuration table.
+- [x] `docker compose up -d` gives a ready `portfull` database with no manual SQL.
+- [x] With `.env` filled in, the integration test connects and runs `SELECT 1`.
+- [x] `pytest` passes on a machine without Docker; the integration test is skipped, not failed.
+- [x] The app still starts and serves the sample-data page with no database running, so interviewers can run it without Docker.
+- [x] No secrets in Git; every new variable is in `.env.example` and the README configuration table.
 
 ## Gotchas to handle
 
 - **Encryption:** ODBC Driver 18 encrypts by default, and the local container's certificate is self-signed. The local `DATABASE_URL` therefore needs `TrustServerCertificate=yes`. The hosted database won't need it.
+- **SA password set once:** `MSSQL_SA_PASSWORD` applies only when the data volume is first created. Changing it later needs `docker compose down -v`, which deletes the data.
 - **SA password:** SQL Server requires 8+ characters drawn from 3 of 4 types (upper case, lower case, digits, symbols). Letters and digits alone avoid URL-encoding the password inside `DATABASE_URL`.
 - **Architecture:** SQL Server images are x64 only. That's fine on this machine; Apple Silicon users need Docker Desktop's Rosetta emulation.
 - **Login:** the SA login is for local development only. The hosted database gets its own login later.
@@ -66,3 +67,10 @@ These are the next features, in order, each in its own PR:
 ## Notes
 
 - This PR covers the connection only. Models come in the next PR, on their own branch.
+
+## Found during implementation
+
+- **`localhost` doesn't work in `DATABASE_URL` on Windows.** It resolves to IPv6 `::1` first, and the container is published on IPv4 `127.0.0.1` only, so the ODBC driver timed out. The URL uses `127.0.0.1`.
+- **`docker compose up -d --wait` exits with 1,** because the one-shot `create-database` service exits by design. The docs use `docker compose up -d`, then `docker compose ps -a`.
+- **Python 3.11+ is now required:** SQLAlchemy 2.1.10 and pyodbc 5.5.0 need it. The README prerequisite was updated.
+- **The SA password is set once.** Changing it later fails the health check ("Password did not match"); this was verified and documented in `docs/setup.md`.

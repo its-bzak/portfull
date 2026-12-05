@@ -129,6 +129,7 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 |---|---|---|
 | GitHub integration | Webhooks + one-time REST backfill | Real-time updates are the core of the product; backfill fills in history webhooks can't provide |
 | Database | SQL Server | It's the production database, so there's no migration later and the schema is designed for it from the start |
+| Local database | SQL Server 2022 in Docker Compose | One command starts the same engine as production and creates the database; the port is bound to localhost only |
 | ORM and migrations | SQLAlchemy + Alembic | Versioned, reviewable schema changes instead of hand-edited tables |
 | Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
 | Frontend serving | Flask serves the static files in `web/` | One origin for the page, the API and Socket.IO; no frontend build step |
@@ -200,7 +201,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 
 There's no hosted demo yet; it's planned for the MVP. The quickest way to look at Portfull is to run it locally. It takes a couple of minutes and needs no database, Docker or accounts, and the page shows sample data for the Acme Bakery demo.
 
-**Prerequisites:** Git and Python 3.10 or newer.
+**Prerequisites:** Git and Python 3.11 or newer.
 
 ```bash
 git clone https://github.com/its-bzak/portfull.git
@@ -235,17 +236,18 @@ Run the tests from the repository root:
 pytest
 ```
 
-The app doesn't need SQL Server, Docker or a webhook tunnel yet. They become required as the database and webhook features are built, and their setup will be documented here.
+The status page doesn't need SQL Server, Docker or a webhook tunnel. To work on the database features, run SQL Server locally in Docker as described in [docs/setup.md](docs/setup.md).
 
 ### Configuration
 
-Portfull uses environment variables for configuration. Never commit secrets or access tokens. The current app doesn't read any of these yet; each one is needed by an upcoming feature.
+Portfull uses environment variables, which `flask run` and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. Only `DATABASE_URL` is read so far; the others are for upcoming features.
 
 | Variable | Purpose |
 |---|---|
 | `GITHUB_TOKEN` | Access GitHub repositories for the history backfill |
 | `GITHUB_WEBHOOK_SECRET` | Verify that webhook deliveries come from GitHub |
-| `DATABASE_URL` | SQL Server connection string |
+| `DATABASE_URL` | SQLAlchemy URL for SQL Server (see [docs/setup.md](docs/setup.md)) |
+| `MSSQL_SA_PASSWORD` | Password for the local SQL Server container's `sa` login (Docker Compose) |
 | `SECRET_KEY` | Flask application secret |
 
 Additional configuration will be documented as authentication is introduced in V1.
