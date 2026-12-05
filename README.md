@@ -7,7 +7,7 @@ The goal is to bridge the gap between how developers track their work and how cl
 
 Project structure can be found in: [repository.md](repository.md).
 
-> **Status:** In development. MVP target: December 5, 2026, V1: December 31, 2026.
+> **Status:** In development. MVP target: December 10, 2026, V1: December 31, 2026.
 
 ---
 
@@ -23,7 +23,7 @@ Portfull turns development activity into a client-friendly progress dashboard, w
 
 Portfull is being built in two stages: an MVP built on the production architecture from day one, followed by V1 to support real users and multiple clients.
 
-### MVP — December 5
+### MVP — December 10
 
 The MVP focuses on one thing: turning real GitHub activity into a live, client-facing project status page, using the same event-driven architecture the finished product will run on.
 
@@ -35,7 +35,7 @@ The MVP focuses on one thing: turning real GitHub activity into a live, client-f
 - **Plain-English progress.** Translate technical development activity into information clients can actually understand. Progress notes and next steps are entered manually in the MVP.
 - **Public demo.** Provide an immediately accessible example project backed by 2–3 real GitHub repositories. No login required to explore the demo.
 
-<badge color="success">MVP target: December 5</badge>
+<badge color="success">MVP target: December 10</badge>
 
 ### V1 — December 31
 
@@ -129,6 +129,7 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 |---|---|---|
 | GitHub integration | Webhooks + one-time REST backfill | Real-time updates are the core of the product; backfill fills in history webhooks can't provide |
 | Database | SQL Server | It's the production database, so there's no migration later and the schema is designed for it from the start |
+| Local database | SQL Server 2022 in Docker Compose | One command starts the same engine as production and creates the database; the port is bound to localhost only |
 | ORM and migrations | SQLAlchemy + Alembic | Versioned, reviewable schema changes instead of hand-edited tables |
 | Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
 | Frontend serving | Flask serves the static files in `web/` | One origin for the page, the API and Socket.IO; no frontend build step |
@@ -166,7 +167,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 
 ## Roadmap
 
-### MVP — December 5
+### MVP — December 10
 
 - [x] Write initial project specification and architecture decision record
 - [x] Set up Flask application skeleton
@@ -198,19 +199,32 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 
 ## Running locally
 
-> Setup instructions will be finalized as the MVP infrastructure is completed.
+There's no hosted demo yet; it's planned for the MVP. The quickest way to look at Portfull is to run it locally. It takes a couple of minutes and needs no database, Docker or accounts, and the page shows sample data for the Acme Bakery demo.
+
+**Prerequisites:** Git and Python 3.11 or newer.
 
 ```bash
 git clone https://github.com/its-bzak/portfull.git
 cd portfull
 
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 
 pip install -r app/requirements.txt
 ```
 
-Start the app and open http://127.0.0.1:5000 to see the client status page. Until the API and live updates are built, the page shows sample data for the Acme Bakery demo.
+The activation command depends on your shell:
+
+| Shell | Command |
+|---|---|
+| macOS / Linux | `source .venv/bin/activate` |
+| Windows PowerShell | `.venv\Scripts\Activate.ps1` |
+| Windows Command Prompt | `.venv\Scripts\activate.bat` |
+| Git Bash on Windows | `source .venv/Scripts/activate` |
+
+If PowerShell says running scripts is disabled, allow local scripts for your account once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again.
+
+Start the app and open http://127.0.0.1:5000 to see the client status page. Until the API and live updates are built, the page shows sample data.
 
 ```bash
 flask --app app/app.py run --debug
@@ -222,17 +236,18 @@ Run the tests from the repository root:
 pytest
 ```
 
-Portfull also needs a running SQL Server instance (for example, the official SQL Server Docker image) and the Microsoft ODBC Driver for SQL Server. To receive webhooks locally, forward GitHub's deliveries to your machine with a tunnel.
+The status page doesn't need SQL Server, Docker or a webhook tunnel. To work on the database features, run SQL Server locally in Docker as described in [docs/setup.md](docs/setup.md).
 
 ### Configuration
 
-Portfull uses environment variables for configuration. Never commit secrets or access tokens.
+Portfull uses environment variables, which `flask run` and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. Only `DATABASE_URL` is read so far; the others are for upcoming features.
 
 | Variable | Purpose |
 |---|---|
 | `GITHUB_TOKEN` | Access GitHub repositories for the history backfill |
 | `GITHUB_WEBHOOK_SECRET` | Verify that webhook deliveries come from GitHub |
-| `DATABASE_URL` | SQL Server connection string |
+| `DATABASE_URL` | SQLAlchemy URL for SQL Server (see [docs/setup.md](docs/setup.md)) |
+| `MSSQL_SA_PASSWORD` | Password for the local SQL Server container's `sa` login (Docker Compose) |
 | `SECRET_KEY` | Flask application secret |
 
 Additional configuration will be documented as authentication is introduced in V1.

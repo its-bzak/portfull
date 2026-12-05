@@ -1,0 +1,48 @@
+# Local SQL Server for development. See docs/setup.md.
+#
+#   docker compose up -d     start; creates the portfull database on first run
+#   docker compose down      stop, keeping the data
+#   docker compose down -v   stop and delete all data (also resets the SA password)
+
+name: portfull
+
+x-sqlserver-image: &sqlserver-image mcr.microsoft.com/mssql/server:2022-latest
+# Fails fast with a clear message when the password isn't set in .env.
+x-sa-password: &sa-password ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env (see docs/setup.md)}
+
+services:
+  sqlserver:
+    image: *sqlserver-image
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer # free edition, licensed for development only
+      MSSQL_SA_PASSWORD: *sa-password
+      # sqlcmd reads its password from here, so it never appears in a command line.
+      SQLCMDPASSWORD: *sa-password
+    ports:
+      # Localhost only: the SA login must not be reachable from the network.
+      - "127.0.0.1:1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-C", "-l", "5", "-b", "-Q", "SELECT 1", "-o", "/dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+  # One-shot: creates the application database once SQL Server is healthy.
+  # Idempotent, so it is safe on every `docker compose up`.
+  create-database:
+    image: *sqlserver-image
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: *sa-password
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd"]
+    command: ["-S", "sqlserver", "-U", "sa", "-C", "-b", "-Q", "IF DB_ID('portfull') IS NULL CREATE DATABASE portfull;"]
+    restart: "no"
+
+volumes:
+  sqlserver-data:

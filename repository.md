@@ -5,9 +5,13 @@ This is the layout of the repository for the Portfull project. This can be refer
 ```
 portfull                            (repository root)
 ├── app                             (flask backend)
-│   ├── tests                       (pytest tests)
+│   ├── tests                       (pytest tests; conftest.py loads .env)
 │   ├── requirements.txt
+│   ├── database.py                 (SQL Server connection)
 │   └── app.py                      (serves web/ at the site root)
+│
+├── docs
+│   └── setup.md                    (local SQL Server in Docker)
 │
 ├── web                             (HTML5 frontend, static files)
 │   ├── index.html                  (client status page)
@@ -21,11 +25,13 @@ portfull                            (repository root)
 ├── .venv                           (python virtual environment, not committed)
 ├── .env.example
 ├── .gitignore
+├── compose.yaml                    (local SQL Server for development)
 ├── pytest.ini
 ├── CLAUDE.md                       (project rules for Claude Code)
+├── agent_plan.md                   (scope of the feature in progress)
 ├── session_memory.md               (development context between sessions)
 ├── repository.md
 └── README.md
 ```
 
-Planned: `docs/` (architecture, setup, decision records) and Alembic `migrations/`.
+Planned: `docs/architecture.md`, `docs/decisions/` (decision records) and Alembic `migrations/`.
