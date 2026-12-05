@@ -21,29 +21,30 @@ Portfull turns development activity into a client-friendly progress dashboard, w
 
 ## Features and release plan
 
-Portfull is being built in two stages: a lean MVP to prove the core experience, followed by V1 to make it a fully functional platform.
+Portfull is being built in two stages: an MVP built on the production architecture from day one, followed by V1 to support real users and multiple clients.
 
 ### MVP — December 5
 
-The MVP focuses on one thing: turning real GitHub activity into a live, client-facing project status page.
+The MVP focuses on one thing: turning real GitHub activity into a live, client-facing project status page, using the same event-driven architecture the finished product will run on.
 
-- **GitHub integration.** Pull commits, pull requests, and recent activity from selected repositories using the GitHub API.
-- **Database caching.** Store retrieved repository data to reduce unnecessary API calls and avoid hitting GitHub rate limits.
+- **GitHub webhooks.** Receive pushes, pull requests, issues, and CI status as they happen. Every delivery is signature-verified and processed idempotently.
+- **History backfill.** When a repository is connected, load its recent history once through the GitHub REST API, since webhooks only report new events.
+- **Microsoft SQL Server.** Store repositories, events, and project progress in SQL Server, with SQLAlchemy models and Alembic migrations.
+- **Live activity feed.** Use Socket.IO to push new activity to the browser the moment a webhook arrives, without a page refresh.
 - **Client-facing status pages.** Give each project a simple page showing its current progress, last update, and what's coming next.
-- **Plain-English progress.** Translate technical development activity into information clients can actually understand. Manually entered progress notes and next steps are supported initially.
-- **Live activity feed.** Use Socket.IO to push new activity to the browser without requiring a page refresh.
+- **Plain-English progress.** Translate technical development activity into information clients can actually understand. Progress notes and next steps are entered manually in the MVP.
 - **Public demo.** Provide an immediately accessible example project backed by 2–3 real GitHub repositories. No login required to explore the demo.
 
 <badge color="success">MVP target: December 5</badge>
 
 ### V1 — December 31
 
-V1 builds on the MVP's core experience and introduces the infrastructure needed for real users and multiple clients.
+V1 builds on the MVP's core and adds what's needed for real users and multiple clients.
 
 - **Authentication.** GitHub OAuth for developers and magic-link authentication for clients.
-- **GitHub webhooks.** Replace periodic API polling with event-driven updates when repository activity changes.
-- **Microsoft SQL Server.** Move from the MVP database to SQL Server.
 - **Multi-client support.** Allow developers to manage multiple clients and their associated projects.
+- **Self-serve repository connection.** Register webhooks automatically when a developer connects a repository.
+- **Event reconciliation.** Periodically compare stored events against the GitHub API to recover any missed webhook deliveries.
 - **Automated testing.** Expand test coverage across the backend and core functionality.
 - **Continuous integration.** Introduce GitHub Actions workflows for automated testing and deployment.
 - **AI-generated summaries (exploratory).** Potentially generate weekly client-friendly project summaries from repository activity.
@@ -56,46 +57,44 @@ V1 builds on the MVP's core experience and introduces the infrastructure needed 
 
 ### MVP architecture
 
-The MVP deliberately uses a simpler architecture to prioritize shipping a working product.
+The MVP is event-driven from the start: GitHub pushes activity to Portfull, and Portfull pushes it to the browser.
 
 ```text
-GitHub API
-    │
-    V
-Flask Backend
-    │
-    V
-Database (SQLAlchemy)
-    │
-    ├── Cached repository activity
-    ├── Project progress
-    └── Next steps
-    │
-    V
-Socket.IO
-    │
-    V
-Client Dashboard
+GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfill)── GitHub
+                          │
+                          │  verify signature, dedupe by delivery ID
+                          V
+                     SQL Server
+                          │
+                          ├── Repository events
+                          ├── Project progress
+                          └── Next steps
+                          │
+                          V
+                      Socket.IO
+                          │
+                          V
+                  Client Dashboard
 ```
 
-1. Portfull retrieves commits, pull requests, and recent activity from selected GitHub repositories.
-2. Retrieved data is cached in the database to reduce API requests.
-3. Project progress and next steps are maintained separately, with next steps entered manually.
-4. The dashboard reads project information from the database.
-5. Socket.IO pushes new activity to connected browsers without requiring a refresh.
+1. When a repository is connected, Portfull backfills its recent commits, pull requests, and issues through the GitHub REST API.
+2. From then on, GitHub sends a webhook for each new event.
+3. Flask verifies the webhook's signature, ignores duplicate deliveries, and stores the event in SQL Server.
+4. Socket.IO broadcasts the new event to every browser viewing that project.
+5. Project progress and next steps are maintained separately, entered manually in the MVP.
 
 ### V1 architecture
 
-V1 evolves the MVP into a more event-driven, multi-user platform.
+V1 keeps the MVP's event pipeline and adds accounts, multiple clients, and a safety net for missed events.
 
 ```text
-GitHub ──webhooks──► Flask Backend
+GitHub ──webhooks──► Flask Backend ◄──reconciliation job── GitHub REST API
                           │
                           V
-                    SQL Server
+                     SQL Server
                           │
                           V
-                    Socket.IO
+                      Socket.IO
                           │
                           V
                   Client Dashboard
@@ -103,8 +102,6 @@ GitHub ──webhooks──► Flask Backend
        Developer authentication ──> GitHub OAuth
        Client authentication ─────> Magic Links
 ```
-
-Webhooks replace repeated polling, while authentication and multi-client support make the platform usable beyond its original demo.
 
 ---
 
@@ -114,45 +111,55 @@ Webhooks replace repeated polling, while authentication and multi-client support
 |---|---|---|
 | Backend | Python, Flask | Python, Flask |
 | Frontend | HTML, CSS, JavaScript | HTML, CSS, JavaScript |
-| GitHub integration | GitHub REST API | GitHub API + Webhooks |
+| GitHub integration | Webhooks + REST API backfill | Webhooks + REST API backfill and reconciliation |
 | Real-time | Flask-SocketIO | Flask-SocketIO |
-| Database | SQLite | Microsoft SQL Server |
-| ORM | SQLAlchemy | SQLAlchemy |
+| Database | Microsoft SQL Server | Microsoft SQL Server |
+| ORM and migrations | SQLAlchemy, Alembic | SQLAlchemy, Alembic |
 | Authentication | None for public demo | GitHub OAuth + Magic Links |
-| Testing | Initial tests | Expanded pytest coverage |
+| Testing | pytest for webhook handling and models | Expanded pytest coverage |
 | CI/CD | Deployment setup | GitHub Actions |
 
 ---
 
 ## Design decisions
 
-A core goal of Portfull is to make deliberate engineering decisions rather than introduce complexity early on.
+A core goal of Portfull is to make deliberate engineering decisions: build the parts that define the product properly from day one, and defer the parts that don't.
 
 | Decision | MVP approach | Why |
 |---|---|---|
-| Authentication | Public demo without login | Interviewers and visitors should be able to explore immediately |
-| GitHub integration | API polling | Simpler to implement and sufficient for the initial scope |
-| Database | SQLite | Easier and cheaper to deploy than SQL Server for the MVP |
-| ORM | SQLAlchemy | Keeps database-specific logic separate and makes a future database migration easier |
-| Real-time updates | Socket.IO | Demonstrates event-driven communication without requiring full webhook infrastructure |
+| GitHub integration | Webhooks + one-time REST backfill | Real-time updates are the core of the product; backfill fills in history webhooks can't provide |
+| Database | SQL Server | It's the production database, so there's no migration later and the schema is designed for it from the start |
+| ORM and migrations | SQLAlchemy + Alembic | Versioned, reviewable schema changes instead of hand-edited tables |
+| Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
+| Authentication | Public demo without login | Interviewers and visitors can explore immediately |
 | Project progress | Manually maintained notes | Separates client-facing communication from raw technical activity |
+| Summaries | Manual for now, AI later | The client view works without AI; generated summaries are an enhancement, not a dependency |
 | Demo data | Real repositories behind Acme Bakery | Ensures the demo is populated with realistic activity |
 
 ### Architectural trade-offs
 
-**Why not SQL Server from day one?**
+**Why SQL Server from day one?**
 
-SQL Server introduces hosting and configuration complexity. To hit the MVP deadline, I've decided using SQLite with SQLAlchemy allows development to focus on the application itself, while still keeping the option open to migrate to SQL Server in V1.
+SQL Server is the database Portfull will run on, so starting anywhere else means writing a migration I'd throw away. Building on it from the start means the schema, indexes, and queries are designed for SQL Server from the beginning. The cost is more setup: running SQL Server locally in Docker, installing the ODBC driver, and hosting a managed instance for the demo.
+
+**Why webhooks from day one?**
+
+A live dashboard is the product, and polling would only approximate it while burning through GitHub API rate limits. Webhooks bring their own concerns, and the MVP handles the essential ones:
+
+- **Authenticity:** every delivery's `X-Hub-Signature-256` header is checked against the shared webhook secret before anything is stored.
+- **Duplicates:** the `X-GitHub-Delivery` ID is stored with a unique constraint, so a redelivered event is ignored.
+- **History:** webhooks only report new events, so connecting a repository triggers a one-time REST API backfill.
+- **Local development:** a tunnel forwards GitHub's deliveries to the local Flask server.
+
+Recovering events that were never delivered (for example, during downtime) is deferred to V1's reconciliation job.
 
 **Why no authentication in the MVP?**
 
-The initial goal is to demonstrate the client experience, not build an account-management system. A public demo removes friction for interviewers and potential users. Authentication will be added in V1 to support multiple clients and developers, with a multi-tenant architecture.
+The initial goal is to demonstrate the client experience, not build an account-management system. A public demo removes friction for interviewers and potential users. In the MVP, webhooks are registered manually on the demo repositories. Authentication arrives in V1 to support multiple clients and developers with a multi-tenant architecture.
 
-**Why polling before webhooks?**
+**Why no AI summaries in the MVP?**
 
-Polling is straightforward to implement and sufficient for a small number of repositories. Webhooks introduce additional concerns around signature verification, duplicate deliveries, missed events, and retry handling.
-
-Those concerns are worth addressing when building V1, rather than delaying the initial MVP release.
+Plain-English progress is the point of the client view, but it doesn't depend on AI. Manually written notes prove the experience first; generated summaries can be added once there's real activity data to evaluate them against.
 
 ---
 
@@ -163,13 +170,15 @@ Those concerns are worth addressing when building V1, rather than delaying the i
 - [x] Write initial project specification and architecture decision record
 - [x] Set up Flask application skeleton
 - [ ] Deploy a working hello-world application
-- [ ] Integrate GitHub API
-- [ ] Create database models
-- [ ] Implement repository activity caching
+- [ ] Run SQL Server locally in Docker and provision a hosted instance
+- [ ] Create database models and the first Alembic migration
+- [ ] Build the webhook endpoint with signature verification and delivery deduplication
+- [ ] Backfill repository history through the GitHub REST API
+- [ ] Implement live activity feed with Socket.IO
 - [ ] Build client-facing project status page
 - [ ] Add plain-English progress and manually maintained next steps
-- [ ] Implement live activity feed with Socket.IO
-- [ ] Configure demo using real repositories
+- [ ] Write pytest tests for webhook handling
+- [ ] Configure demo using real repositories and register their webhooks
 - [ ] Deploy publicly accessible demo
 - [ ] Add README screenshot, demo link, and project motivation
 
@@ -177,8 +186,8 @@ Those concerns are worth addressing when building V1, rather than delaying the i
 
 - [ ] Implement GitHub OAuth for developers
 - [ ] Implement magic-link authentication for clients
-- [ ] Replace polling with GitHub webhooks
-- [ ] Migrate database to Microsoft SQL Server
+- [ ] Register webhooks automatically when a repository is connected
+- [ ] Add a reconciliation job for missed webhook deliveries
 - [ ] Support multiple clients and projects
 - [ ] Expand automated test coverage with pytest
 - [ ] Set up GitHub Actions CI/CD
@@ -200,28 +209,31 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+Portfull also needs a running SQL Server instance (for example, the official SQL Server Docker image) and the Microsoft ODBC Driver for SQL Server. To receive webhooks locally, forward GitHub's deliveries to your machine with a tunnel.
+
 ### Configuration
 
 Portfull uses environment variables for configuration. Never commit secrets or access tokens.
 
 | Variable | Purpose |
 |---|---|
-| `GITHUB_TOKEN` | Access GitHub repositories and retrieve activity |
-| `DATABASE_URL` | Database connection string |
+| `GITHUB_TOKEN` | Access GitHub repositories for the history backfill |
+| `GITHUB_WEBHOOK_SECRET` | Verify that webhook deliveries come from GitHub |
+| `DATABASE_URL` | SQL Server connection string |
 | `SECRET_KEY` | Flask application secret |
 
-Additional configuration will be documented as authentication and webhook support are introduced in V1.
+Additional configuration will be documented as authentication is introduced in V1.
 
 ---
 
 ## What I'd change with more time
 
-Portfull intentionally starts with a limited scope. The MVP prioritizes a working, accessible client experience over production-level account management and infrastructure.
+Portfull intentionally starts with a limited scope. The MVP builds the core pipeline properly and defers account management and automation.
 
 Some areas I'd like to explore as the project matures:
 
 - Automating client-facing progress summaries instead of relying entirely on manual updates.
-- Handling missed, duplicate, and out-of-order GitHub webhook deliveries.
+- Handling out-of-order webhook deliveries and recovering events missed during downtime.
 - Introducing more sophisticated health monitoring for deployed applications.
 - Adding notifications for significant project events.
 - Expanding from a single public demo to a platform supporting multiple developers and clients.
@@ -234,9 +246,9 @@ I wanted to build something that connects the technical side of software develop
 
 Developers already have tools like GitHub to track commits, pull requests, and builds. But that information isn't necessarily useful to a client who just wants to know whether their project is progressing.
 
-Portfull is my attempt to bridge that gap while exploring practical backend engineering concepts: API integrations, database design, caching, real-time communication, authentication, and event-driven architecture.
+Portfull is my attempt to bridge that gap while exploring practical backend engineering concepts: API integrations, database design, real-time communication, authentication, and event-driven architecture.
 
-I'm building it incrementally, documenting the trade-offs along the way, and prioritizing a working product over an overly ambitious first release.
+I'm building it incrementally, documenting the trade-offs along the way, and building the parts that define the product properly from the start.
 
 ## Feedback
 
