@@ -6,7 +6,8 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Current state
 
-- Branch `feature/ui-skeleton` (off `main`) holds the client status page skeleton. It's committed and open as a pull request into `main`, awaiting review.
+- The client status page skeleton was merged into `main` as PR #2 (`066e074`). Work continues on `feature/database-models`, which was created from that commit.
+- Docker Desktop is not installed yet. This machine is AMD64 (Intel i7-13700H), has WSL 2 (Ubuntu) and a running hypervisor, and has ODBC Driver 17 and 18 for SQL Server.
 - `app/app.py` serves `web/` at the site root (`/` returns `index.html`). `app/requirements.txt` pins Flask 3.1.3 and pytest 9.2.0.
 - `web/` is the client status page: two-pane layout, with written progress (milestone stepper, latest note, next steps) on the left and the activity feed on the right. It renders `demo-data.js` until the API exists. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
 - `app/tests/test_routes.py` has 4 passing route and MIME tests. `pytest.ini` is at the root.
@@ -27,6 +28,7 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Recent decisions
 
+- **2026-12-05 — MVP deadline moved to December 10, 2026**, to match the personal project plan. The critical path is the database, the webhook endpoint, Socket.IO and deployment; backfill and polish come after. The database comes before the hello-world deployment, because a static deployment wouldn't test the risky parts (the ODBC driver and WebSockets on the host).
 - **2026-12-03 — MVP scope changed (PR #1).** SQL Server, GitHub webhooks and WebSockets (Socket.IO) move into the MVP. The GitHub REST API is used only for a one-time history backfill when a repo is connected.
 - **Deferred to V1:** authentication (GitHub OAuth for developers, magic links for clients), AI-generated summaries, multi-client support, automatic webhook registration, and a reconciliation job for missed deliveries.
 - **Client view in the MVP** uses manually written progress notes and next steps.
@@ -47,7 +49,6 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Open questions
 
-- **MVP deadline:** the README says December 5, 2026; the personal project plan gives Portfull until December 10. Pick one and update the README.
 - **Hosting:** where the app and the SQL Server instance will be deployed is not decided yet.
 - **Tunnel:** which tunnel to use for local webhook development is not decided yet.
 

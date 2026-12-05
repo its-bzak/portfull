@@ -7,7 +7,7 @@ The goal is to bridge the gap between how developers track their work and how cl
 
 Project structure can be found in: [repository.md](repository.md).
 
-> **Status:** In development. MVP target: December 5, 2026, V1: December 31, 2026.
+> **Status:** In development. MVP target: December 10, 2026, V1: December 31, 2026.
 
 ---
 
@@ -23,7 +23,7 @@ Portfull turns development activity into a client-friendly progress dashboard, w
 
 Portfull is being built in two stages: an MVP built on the production architecture from day one, followed by V1 to support real users and multiple clients.
 
-### MVP — December 5
+### MVP — December 10
 
 The MVP focuses on one thing: turning real GitHub activity into a live, client-facing project status page, using the same event-driven architecture the finished product will run on.
 
@@ -35,7 +35,7 @@ The MVP focuses on one thing: turning real GitHub activity into a live, client-f
 - **Plain-English progress.** Translate technical development activity into information clients can actually understand. Progress notes and next steps are entered manually in the MVP.
 - **Public demo.** Provide an immediately accessible example project backed by 2–3 real GitHub repositories. No login required to explore the demo.
 
-<badge color="success">MVP target: December 5</badge>
+<badge color="success">MVP target: December 10</badge>
 
 ### V1 — December 31
 
@@ -166,7 +166,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 
 ## Roadmap
 
-### MVP — December 5
+### MVP — December 10
 
 - [x] Write initial project specification and architecture decision record
 - [x] Set up Flask application skeleton
