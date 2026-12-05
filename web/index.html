@@ -4,22 +4,79 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Portfull</title>
-    <script src="index.js"></script>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/styles.css">
+    <!-- Module scripts are deferred, so this runs after the markup below is parsed. -->
+    <script type="module" src="/index.js"></script>
 </head>
 <body>
+    <div class="topbar">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+            <ol>
+                <li class="brand">Portfull</li>
+                <li id="breadcrumb-project" aria-current="page"></li>
+            </ol>
+        </nav>
+        <span id="connection-status" class="connection-status" role="status"></span>
+    </div>
+
     <div id="main-content">
-        <div id="top-container">
-            <h1>Top Container</h1>
-        </div>
-        <div id="bottom-container">
-            <div id="left-pane">
-                <h1>Left Pane</h1>
-            </div>
-            <div id="right-pane">
-                <h1>Right Pane</h1>
-            </div>
-        </div>
+        <header id="top-container" class="page-header">
+            <h1 id="project-name">Loading project…</h1>
+            <p id="project-summary" class="project-summary"></p>
+
+            <dl class="properties">
+                <div class="property">
+                    <dt><span class="property-icon" data-icon="pulse"></span>Status</dt>
+                    <dd><span id="project-status" class="tag" hidden></span></dd>
+                </div>
+                <div class="property">
+                    <dt><span class="property-icon" data-icon="clock"></span>Last updated</dt>
+                    <dd><time id="project-updated"></time></dd>
+                </div>
+                <div class="property">
+                    <dt><span class="property-icon" data-icon="repo"></span>Parts</dt>
+                    <dd><ul id="workstreams" class="workstreams"></ul></dd>
+                </div>
+            </dl>
+        </header>
+
+        <main id="bottom-container">
+            <!-- Left: what the developer writes for the client. -->
+            <section id="left-pane" class="pane" aria-labelledby="progress-heading">
+                <div class="section-heading">
+                    <h2 id="progress-heading">Progress</h2>
+                    <span id="milestone-summary" class="section-heading-meta"></span>
+                </div>
+                <!-- Decorative: #milestone-summary states the same progress in words. -->
+                <div class="progress-bar" aria-hidden="true"><span id="progress-fill" class="progress-fill"></span></div>
+                <ol id="milestones" class="checklist"></ol>
+
+                <article id="latest-note" class="callout" aria-labelledby="latest-note-heading" hidden>
+                    <span id="latest-note-avatar" class="avatar" aria-hidden="true"></span>
+                    <div class="callout-content">
+                        <h3 id="latest-note-heading" class="visually-hidden">Latest update</h3>
+                        <p id="latest-note-body"></p>
+                        <p class="callout-meta"><span id="latest-note-author"></span> · <time id="latest-note-date"></time></p>
+                    </div>
+                </article>
+
+                <h2 id="next-steps-heading">What's next</h2>
+                <ol id="next-steps" class="checklist" aria-labelledby="next-steps-heading"></ol>
+                <p id="next-steps-empty" class="empty-state" hidden>Next steps will be shared soon.</p>
+            </section>
+
+            <!-- Right: what GitHub reports, translated into plain English. -->
+            <section id="right-pane" class="pane" aria-labelledby="activity-heading">
+                <h2 id="activity-heading">Recent activity</h2>
+                <div id="activity-feed" class="activity-feed" aria-live="polite"></div>
+                <p id="activity-empty" class="empty-state" hidden>No activity yet. New work will appear here as it happens.</p>
+            </section>
+        </main>
+
+        <footer class="site-footer">
+            <p>Powered by Portfull. This page updates automatically as work happens.</p>
+        </footer>
     </div>
 </body>
 </html>
