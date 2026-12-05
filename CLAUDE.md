@@ -60,9 +60,18 @@ Important architectural decisions:
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point (currently a hello-world route)
-│   └── requirements.txt  # Python dependencies (currently empty)
-├── web/                  # Frontend: index.html, index.js, styles.css (currently empty)
+│   ├── app.py            # Flask entry point; serves web/ at the site root
+│   ├── requirements.txt  # Python dependencies (runtime and test)
+│   └── tests/            # pytest tests
+├── web/                  # Frontend: static files served by Flask
+│   ├── index.html        # Client status page markup
+│   ├── index.js          # Entry module: chooses the data source, calls render.js
+│   ├── render.js         # DOM rendering only (no data loading, no sockets)
+│   ├── icons.js          # A few Octicons as inline SVG path data (MIT, vendored)
+│   ├── demo-data.js      # Sample Acme Bakery data, shaped like the planned API
+│   ├── styles.css        # Design tokens (GitHub Primer light) and component styles
+│   └── favicon.svg
+├── pytest.ini            # Test paths; puts app/ on sys.path
 ├── .env.example          # Required environment variables (no real values)
 ├── repository.md         # Repository layout notes
 ├── README.md             # Product overview, roadmap, design decisions
@@ -70,7 +79,7 @@ portfull/
 └── session_memory.md     # Current development context between sessions
 ```
 
-Planned, not yet created: `app/tests/` (pytest), `docs/` (architecture, setup, ADRs), Alembic `migrations/`.
+Planned, not yet created: `docs/` (architecture, setup, ADRs), Alembic `migrations/`.
 
 Important files:
 - `app/app.py` - Flask application entry point
@@ -94,7 +103,7 @@ flask --app app/app.py run --debug
 # Not applicable (no build step; the frontend is static files)
 
 # Run tests
-pytest            # once app/tests/ exists
+pytest            # from the repo root; config in pytest.ini
 
 # Run linting
 # Not configured yet
@@ -127,6 +136,7 @@ Python and Flask conventions:
 JavaScript conventions:
 - Plain ES modules, no framework or build step.
 - Keep DOM rendering separate from Socket.IO event handling.
+- Write data into the DOM with `textContent`, never `innerHTML`: text from GitHub (PR titles, commit messages) is untrusted.
 
 ## 7. Development Principles
 
@@ -191,8 +201,8 @@ Security:
 
 ## 11. Known Issues and Gotchas
 
-- **`requirements.txt` location:** it lives in `app/` and is currently empty, but the README's setup steps say `pip install -r requirements.txt` from the repo root. Fix one or the other when dependencies are added.
-- **`repository.md` is ahead of reality:** it lists `docs/`, `app/tests/` and `app/venv/`, which don't exist yet. The virtual environment belongs at the repo root as `.venv/` (already gitignored), not committed under `app/`.
+- **Virtual environment:** it belongs at the repo root as `.venv/` (gitignored). An older `app/venv/` may exist locally; it is unused and can be deleted.
+- **The frontend needs a server:** `web/` uses ES modules, which browsers won't load from `file://`. View the page through Flask. Module scripts must be served as `text/javascript`; on Windows the registry can map `.js` to `text/plain`, so `app/tests/test_routes.py` guards the MIME type.
 - **Webhook signatures** must be computed over the raw body (`request.get_data()`), not re-serialized JSON, or verification fails.
 - **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
 - **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.

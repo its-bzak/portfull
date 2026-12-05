@@ -1,55 +1,545 @@
-body {
-    display: flex;
-    justify-content: center;
-    background-color: var(--bg-color);
-    color: var(--text-color);
-    width: full;
-    height: full;
+/* Visual language: neutral surfaces, hairline borders, small radii, sentence-case
+   headings, and colour only where it carries meaning (Notion/GitHub style).
+   Colours are based on GitHub Primer's light theme; every text pairing below
+   reaches at least 4.5:1 contrast. */
+
+/* ------------------------------------------------------------ tokens */
+
+:root {
+    --color-canvas: #ffffff;
+    --color-canvas-subtle: #f6f8fa;
+    --color-callout: #f1f1ef;
+    --color-neutral-muted: #eaeef2;   /* progress track, timeline badges, neutral tags */
+    --color-avatar: #d8dee4;
+
+    --color-fg: #1f2328;
+    --color-fg-muted: #59636e;
+    --color-border: #d1d9e0;
+    --color-border-muted: #d8dee4;
+
+    --color-accent: #0969da;
+    --color-success: #1a7f37;
+    --color-done: #8250df;            /* finished or resolved work, like GitHub's merged */
+    --color-danger-emphasis: #cf222e;
+    --color-success-emphasis: #1f883d;
+    --color-highlight: #fff8c5;
+
+    --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif,
+        "Apple Color Emoji", "Segoe UI Emoji";
+    --font-size-small: 0.75rem;   /* 12px */
+    --font-size-meta: 0.875rem;   /* 14px */
+    --font-size-body: 1rem;       /* 16px */
+
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+    --space-10: 2.5rem;
+
+    --radius-small: 4px;
+    --radius: 6px;
+    --content-width: 1012px;
 }
 
-#main-container {
+/* Elements set data-tone; components choose which of these they need:
+   --tone-fg for icons, --tone-text for text on --tone-subtle, --tone-emphasis for dots. */
+[data-tone="success"] {
+    --tone-fg: #1a7f37;
+    --tone-text: #116329;
+    --tone-subtle: #dafbe1;
+    --tone-emphasis: #1f883d;
+}
+[data-tone="attention"] {
+    --tone-fg: #9a6700;
+    --tone-text: #7d4e00;
+    --tone-subtle: #fff8c5;
+    --tone-emphasis: #bf8700;
+}
+[data-tone="danger"] {
+    --tone-fg: #d1242f;
+    --tone-text: #a40e26;
+    --tone-subtle: #ffebe9;
+    --tone-emphasis: #cf222e;
+}
+[data-tone="accent"] {
+    --tone-fg: #0969da;
+    --tone-text: #0550ae;
+    --tone-subtle: #ddf4ff;
+    --tone-emphasis: #0969da;
+}
+[data-tone="neutral"] {
+    --tone-fg: #59636e;
+    --tone-text: #59636e;
+    --tone-subtle: #eaeef2;
+    --tone-emphasis: #818b98;
+}
+
+/* -------------------------------------------------------------- base */
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background-color: var(--color-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-family);
+    font-size: var(--font-size-body);
+    line-height: 1.5;
+}
+
+h1,
+h2,
+h3,
+p {
+    margin: 0;
+}
+
+:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+/* Components below set display, which would otherwise override the hidden attribute. */
+[hidden] {
+    display: none !important;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.octicon {
+    flex: none;
+    vertical-align: text-bottom;
+}
+
+.tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-small);
+    background-color: var(--tone-subtle);
+    color: var(--tone-text);
+    font-size: var(--font-size-small);
+    font-weight: 500;
+    line-height: 1.25rem;
+    white-space: nowrap;
+}
+
+.empty-state {
+    color: var(--color-fg-muted);
+    font-size: var(--font-size-meta);
+}
+
+/* ------------------------------------------------------------ top bar */
+
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: 3rem;
+    padding: var(--space-2) var(--space-6);
+    border-bottom: 1px solid var(--color-border-muted);
+    font-size: var(--font-size-meta);
+}
+
+.breadcrumb ol {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.breadcrumb li + li::before {
+    content: "/";
+    margin: 0 var(--space-2);
+    color: var(--color-fg-muted);
+}
+
+.breadcrumb .brand {
+    font-weight: 600;
+}
+
+.connection-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--color-fg-muted);
+    white-space: nowrap;
+}
+
+.status-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background-color: var(--tone-emphasis);
+}
+
+/* ------------------------------------------------------------ layout */
+
+#main-content {
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    width: 100vw;
+    gap: var(--space-8);
+    max-width: var(--content-width);
+    margin: 0 auto;
+    padding: var(--space-10) var(--space-6) var(--space-8);
 }
 
-#top-container{
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    width: 100vw;
-}
-
-#bottom-container{
-    display: flex;
-    flex-direction: row;
-    justify-content: center;
-    align-items: center;
-    width: 100vw;
+#bottom-container {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
 }
 
 #left-pane {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    width: 50vw;
+    padding-right: var(--space-8);
 }
 
 #right-pane {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    width: 50vw;
+    padding-left: var(--space-8);
+    border-left: 1px solid var(--color-border-muted);
+    font-size: var(--font-size-meta);
 }
 
-:root {
-  --bg-color: #0d0d19;
-  --primary-color: #938ef3;
-  --secondary-color: #242337;
-  --accent-color: #5303de;
-  --text-color: #bdecfc;
+/* Below this width the panes stack: header, then progress, then activity. */
+@media (max-width: 800px) {
+    #main-content {
+        padding: var(--space-6) var(--space-4) var(--space-8);
+    }
+
+    #project-name {
+        font-size: 2rem;
+    }
+
+    .property {
+        grid-template-columns: 8.5rem minmax(0, 1fr);
+    }
+
+    #bottom-container {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-8);
+    }
+
+    #left-pane {
+        padding-right: 0;
+    }
+
+    #right-pane {
+        padding-top: var(--space-8);
+        padding-left: 0;
+        border-top: 1px solid var(--color-border-muted);
+        border-left: none;
+    }
+}
+
+.pane {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.pane h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.pane > h2:not(:first-child) {
+    margin-top: var(--space-4);
+}
+
+.section-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-4);
+}
+
+.section-heading-meta {
+    color: var(--color-fg-muted);
+    font-size: var(--font-size-meta);
+}
+
+/* ------------------------------------------------------- page header */
+
+.page-header {
+    padding-bottom: var(--space-6);
+    border-bottom: 1px solid var(--color-border-muted);
+}
+
+#project-name {
+    font-size: 2.5rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.project-summary {
+    margin-top: var(--space-1);
+    color: var(--color-fg-muted);
+}
+
+.properties {
+    display: flex;
+    flex-direction: column;
+    margin: var(--space-6) 0 0;
+    font-size: var(--font-size-meta);
+}
+
+/* Labels align to the first line, so values that wrap (Parts on phones) read naturally. */
+.property {
+    display: grid;
+    grid-template-columns: 10rem minmax(0, 1fr);
+    align-items: start;
+}
+
+.property dt,
+.property dd {
+    padding: 0.3125rem 0;
+}
+
+.property dt {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--color-fg-muted);
+}
+
+.property-icon {
+    display: inline-flex;
+}
+
+.property dd {
+    margin: 0;
+}
+
+.workstreams {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.workstream {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.workstream .octicon {
+    color: var(--tone-fg);
+}
+
+/* ----------------------------------------------------- progress pane */
+
+.progress-bar {
+    height: 0.5rem;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background-color: var(--color-neutral-muted);
+}
+
+.progress-fill {
+    display: block;
+    width: 0;
+    height: 100%;
+    background-color: var(--color-success-emphasis);
+}
+
+.checklist {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.checklist-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 1.75rem;
+}
+
+.checkbox {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 1rem;
+    height: 1rem;
+    border: 1.5px solid var(--color-fg-muted);
+    border-radius: 3px;
+}
+
+.checkbox[data-checked] {
+    border-color: var(--color-accent);
+    background-color: var(--color-accent);
+    color: var(--color-canvas);
+}
+
+.checkbox .octicon {
+    width: 0.75rem;
+    height: 0.75rem;
+}
+
+.callout {
+    display: flex;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+    padding: var(--space-4);
+    border-radius: var(--radius-small);
+    background-color: var(--color-callout);
+}
+
+.avatar {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background-color: var(--color-avatar);
+    font-size: var(--font-size-small);
+    font-weight: 600;
+}
+
+.callout-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.callout-meta {
+    color: var(--color-fg-muted);
+    font-size: var(--font-size-meta);
+}
+
+/* ----------------------------------------------------- activity pane */
+
+.activity-feed {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.activity-day h3 {
+    margin-bottom: var(--space-2);
+    font-size: var(--font-size-meta);
+    font-weight: 600;
+}
+
+/* A vertical line joins the badges, like a GitHub timeline. It starts and ends
+   at the centres of the first and last badge (item padding + half a badge). */
+.activity-list {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.activity-list::before {
+    content: "";
+    position: absolute;
+    top: 1.5rem;
+    bottom: 1.5rem;
+    left: 15px;
+    width: 2px;
+    background-color: var(--color-border-muted);
+}
+
+.activity-item {
+    position: relative;
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr);
+    gap: var(--space-3);
+    margin: 0 calc(-1 * var(--space-2));
+    padding: var(--space-2);
+    border-radius: var(--radius);
+}
+
+.timeline-badge {
+    display: inline-grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background-color: var(--color-neutral-muted);
+    color: var(--color-fg-muted);
+    /* A ring in the page colour breaks the timeline line around the badge. */
+    box-shadow: 0 0 0 2px var(--color-canvas);
+}
+
+.timeline-badge[data-badge="done"] {
+    background-color: var(--color-done);
+    color: var(--color-canvas);
+}
+
+.timeline-badge[data-badge="danger"] {
+    background-color: var(--color-danger-emphasis);
+    color: var(--color-canvas);
+}
+
+.timeline-badge[data-badge="success"] {
+    color: var(--color-success);
+}
+
+.activity-body {
+    padding-top: 0.3rem; /* centres the first line on the 32px badge */
+}
+
+.activity-title {
+    overflow-wrap: anywhere; /* long branch or file names must not break the layout */
+}
+
+.activity-meta {
+    color: var(--color-fg-muted);
+    font-size: var(--font-size-small);
+}
+
+/* Briefly highlights events that arrive while the page is open. */
+.activity-item.is-new {
+    animation: highlight-new 3s ease-out;
+}
+
+@keyframes highlight-new {
+    from {
+        background-color: var(--color-highlight);
+    }
+    to {
+        background-color: transparent;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .activity-item.is-new {
+        animation: none;
+    }
+}
+
+/* ------------------------------------------------------------ footer */
+
+.site-footer {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-border-muted);
+    color: var(--color-fg-muted);
+    font-size: var(--font-size-small);
 }

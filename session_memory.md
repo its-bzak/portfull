@@ -6,12 +6,24 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Current state
 
-- `main` is at the merge of PR #1 (`docs: move SQL Server and webhooks into the MVP scope`).
-- `app/app.py` is a hello-world Flask app with a single `/` route.
-- `app/requirements.txt` and `web/index.js` are empty; `web/index.html` and `web/styles.css` have uncommitted starter content.
-- `app/tests/` and `docs/` exist as empty directories (Git doesn't track them until they contain files).
-- No database, models, migrations, tests, webhook endpoint or Socket.IO code yet.
-- Not deployed yet.
+- Branch `feature/ui-skeleton` (off `main`) holds the client status page skeleton. It's committed and open as a pull request into `main`, awaiting review.
+- `app/app.py` serves `web/` at the site root (`/` returns `index.html`). `app/requirements.txt` pins Flask 3.1.3 and pytest 9.2.0.
+- `web/` is the client status page: two-pane layout, with written progress (milestone stepper, latest note, next steps) on the left and the activity feed on the right. It renders `demo-data.js` until the API exists. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
+- `app/tests/test_routes.py` has 4 passing route and MIME tests. `pytest.ini` is at the root.
+- `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
+- No database, models, migrations, webhook endpoint or Socket.IO code yet. Not deployed yet.
+
+## UI skeleton (2026-12-05)
+
+- **Decisions (user):** two-pane layout, status page only (no landing page or notes editor yet), progress shown as a manual milestone stepper, Flask serves `web/`.
+- **Implied data model:** project (`status` on_track / needs_attention / paused, set manually), repositories with a client-friendly `displayName` and CI `checks` state, `milestones` (title, state done / in_progress / upcoming), latest note, next steps, and activity (`kind`, plain-English `title`, `occurredAt` in UTC). The `demo-data.js` comments map each activity `kind` to its GitHub event.
+- **Translation lives in the backend:** the API should send plain-English activity titles, so the wording can be tested with pytest. The frontend only maps `kind` to an icon and colour.
+- **Redesign (user feedback: the first version looked "AI-generated"):**
+  - The page now uses a Notion/GitHub style, **light theme only**: a Notion-style title with property rows, a left pane like a Notion doc (progress bar, checklist, gray callout, to-dos) and a GitHub-style activity timeline on the right.
+  - The colours are GitHub Primer light tokens in `styles.css`, replacing the original dark violet palette. Dark mode can be added later through the same tokens.
+  - Icons are 11 Octicons (v19.33.0, MIT) inlined in `web/icons.js`, so there's no package dependency.
+- **Verified in headless Chrome:** desktop and 390 px mobile render with no horizontal overflow, no console errors, live prepend works, and markup in titles renders as literal text.
+- **Not done:** "Last updated" and the day headings don't refresh while the page stays open; there is no landing page; there is no way to enter notes or milestones (MVP plan: seed data or a CLI, since there's no auth).
 
 ## Recent decisions
 
@@ -41,15 +53,13 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Housekeeping found
 
-- `README.md` setup says `pip install -r requirements.txt` from the repo root, but the file is at `app/requirements.txt`.
-- A virtual environment exists at `app/venv/` (gitignored, never committed), but `CLAUDE.md` says the venv belongs at the repo root as `.venv/`. Recreate it at the root and delete `app/venv/`, then fix `repository.md`, which still lists `app/venv/`.
-- `CLAUDE.md` §11 says `docs/`, `app/tests/` and `app/venv/` "don't exist yet". All three now exist on disk, so that note is out of date.
+- Fixed on `feature/ui-skeleton`: the README install path, `repository.md`, and the stale CLAUDE.md §11 notes. `.venv/` was created at the root; deleting `app/venv/` is left to the user.
 - `.env.example` is missing `GITHUB_WEBHOOK_SECRET`, which `CLAUDE.md` §4 lists as required. Add it when the webhook endpoint is built.
 
 ## .gitignore audit (2026-12-05)
 
 - Verified: `.env` and `app/venv/` are ignored and were never committed. Nothing that is tracked should be ignored.
-- Changed (uncommitted):
+- Changed (committed in `f8cb636`):
   - Replaced the stale SQLite patterns with SQL Server data and backup files (`*.mdf`, `*.ldf`, `*.ndf`, `*.bak`).
   - Added `desktop.ini`, because the repo is in OneDrive on Windows.
   - Stopped ignoring `.flaskenv`, which Flask expects to be committed.
