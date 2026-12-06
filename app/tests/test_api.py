@@ -44,8 +44,8 @@ def fresh_engine_cache() -> Iterator[None]:
 
 @pytest.mark.usefixtures("fresh_engine_cache")
 def test_without_a_database_says_so_with_a_code(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The page shows its sample data only for this code; a 503 from a proxy
-    # (App Service answers 503 while the app is down) has no such code.
+    # The page shows its sample data only for this code; a 503 from a host's
+    # proxy (answered while the app is down or starting) has no such code.
     monkeypatch.setenv("DATABASE_URL", " ")
 
     response = client.get(f"/api/projects/{DEMO_PROJECT_SLUG}")

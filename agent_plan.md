@@ -2,213 +2,249 @@
 
 The goal, scope and definition of done for the feature in progress. This file is rewritten at the start of each feature; history lives in Git and `session_memory.md`.
 
-**Feature:** Status page API: serve a project's real data from SQL Server, and switch the status page from sample data to it
-**Branch:** `feature/status-page-api` (created from `main` at `744ff92`)
-**Status:** Implemented on the branch (2026-12-06): slices 1–6 are committed, not pushed, waiting for the user's review. The user confirmed the decisions below on 2026-12-06.
+**Feature:** Host Portfull on Azure: the app in a container on Azure Container Apps, the database on Azure SQL Database
+**Branch:** `feature/azure-hosting`, created from `feature/status-page-api` at `a50d0d1`, because it deploys that work. Merge `main` into it once the status page API PR is merged.
+**Status:** Decisions confirmed by the user on 2026-12-06. All slices are done: the app is live at https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io, and `docs/deploy.md` and ADR 0001 describe it. Next: the user pushes the branch and opens the PR into `main`.
 **Last updated:** 2026-12-06
 
 ## Goal
 
-`GET /api/projects/<slug>` returns everything the status page shows, read from SQL Server:
-- the project and its status;
-- the connected repositories and their CI state;
-- milestones, the latest progress note and next steps;
-- the newest activity, which the webhook endpoint now stores.
+A public HTTPS URL serves the status page with the demo project's data from a hosted SQL Server, and GitHub can deliver webhooks to it. That ticks two MVP roadmap items: "Deploy a working hello-world application" and "Provision a hosted SQL Server instance".
 
-The page loads it instead of `web/demo-data.js`.
+It also tests the risky parts early:
+- the ODBC driver inside a Linux container;
+- an always-running process that answers webhooks within GitHub's 10 seconds;
+- WebSocket-capable ingress and a single app process, ready for the Socket.IO feature that comes next.
 
-Today, webhook deliveries are stored but nobody can see them. This feature connects the pipeline end to end: GitHub → webhook → SQL Server → page. It's on the MVP's critical path (due December 10), and Socket.IO builds on it next: the live feed pushes items in the same shape this API returns.
+**Cost matters.** This is a résumé project that earns nothing, so it uses the cheapest setup that still works properly. The target is about $10 a month, after the free trial's credit.
+
+## Why Container Apps, not App Service
+
+Option A, chosen on 2026-12-06, was App Service (B1 Linux) plus Azure SQL. It hit three blocks in this free-trial subscription:
+- **Quota:** App Service quota is 0 for every tier, even F1, in Central US. In West US 3 it's 0 and can't be adjusted.
+- **No quota requests:** the free trial can't request quota (the portal wanted a paid support plan). The CLI refused with `MFARequired` until the user turned on MFA.
+- **No upgrade yet:** the trial can't be upgraded to pay-as-you-go until its first billing cycle ends.
+
+Container Apps has its own quota. Central US allows one managed environment, and none was in use. It runs the same image. The user chose it on 2026-12-06. App Service remains an option once the subscription is pay-as-you-go.
+
+## Architecture
+
+```text
+GitHub ──webhooks──►  Container Apps environment portfull-env (Consumption, no environment fee)
+Browser ──HTTPS────►  └─ container app portfull: 0.25 vCPU, 0.5 GiB, exactly 1 replica
+                         ghcr.io/its-bzak/portfull:<git sha>
+                         gunicorn, one worker ─► Flask app (app/app.py)
+                                  │  ODBC Driver 18, encrypted
+                                  V
+                      Azure SQL Database: Basic, 5 DTU, 2 GB
+                                  ▲
+Your machine ── alembic upgrade head, seed-demo, connect-repo
+                (admin login, through a firewall rule for your IP, added only while needed)
+```
+
+| Resource | Name | Tier | About per month |
+|---|---|---|---|
+| Resource group | `portfull-rg` (Central US) | | free |
+| Container Apps environment | `portfull-env` | Consumption only, no dedicated profiles | free |
+| Container app | `portfull` | 0.25 vCPU, 0.5 GiB, min = max = 1 replica | $4–5 when mostly idle |
+| Log Analytics workspace | created with the environment | 30-day retention, daily ingestion cap | free at this volume |
+| Azure SQL logical server | `portfull-sql-m878gr` | | free |
+| Azure SQL database | `portfull` | Basic: 5 DTU, 2 GB, 7-day point-in-time restore | $4.90 |
+| Container image | `ghcr.io/its-bzak/portfull` | public GitHub Container Registry package | free |
+
+That comes to **about $10 a month**, before tax. How the app's share works out (Central US list prices, from the Retail Prices API, 2026-12-06):
+- vCPU costs $0.000024 a second when active and $0.000003 when idle. Memory costs $0.000003 per GiB-second.
+- Every subscription gets 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests free each month.
+- One replica at 0.25 vCPU and 0.5 GiB uses about 657,000 vCPU-seconds and 1,314,000 GiB-seconds a month.
+- Mostly idle, that's about $1.40 for CPU plus $2.90 for memory. A replica counts as idle when it's serving no requests and stays under 0.01 vCPU and 1,000 bytes a second.
+- If it were busy all month, the CPU part would rise to about $11.
+- The trial's $200 credit covers everything until about 2027-01-05.
 
 ## Decisions (confirmed by the user on 2026-12-06)
 
 These are settled; implement them as written.
 
-1. **URLs: one page per project, and `/` redirects to the demo.**
-   - `/projects/<slug>` serves the status page (`web/index.html`). `index.js` reads the slug from the URL.
-   - `/` redirects (302) to `/projects/acme-bakery`, using `seed.DEMO_PROJECT_SLUG`. The demo slug then lives only on the server, not in the JavaScript as well.
-   - Static asset URLs are already absolute (`/styles.css`, `/index.js`), so they work under `/projects/…`.
-   - Why: the MVP has one project, but V1 has many. A per-project URL costs nothing now and is the shape a shared client link needs.
-2. **Sample data only when there is no database.**
-   - When the API answers 503 with `"code": "database_not_configured"`, the page renders `demo-data.js` with the "Sample data" tag. This keeps the README's promise that the page runs with no database, Docker or accounts.
-   - The page checks the `code`, not just the status. Azure App Service, the chosen host, answers 503 itself when the app is down, and that must show the error state, not sample data.
-   - Any other failure shows an error state, never sample data. A client must never see made-up progress presented as theirs.
-   - An unknown slug (404) shows "Project not found".
-3. **The connection tag says nothing for real data until Socket.IO exists.**
-   - Real data is loaded once, so "Live" would be untrue. The tag stays empty, and the Socket.IO feature sets live, reconnecting or offline.
-   - The footer ("This page updates automatically…") stays, because Socket.IO is the next feature.
-4. **Activity: the newest 50 events across the project's repositories,** newest first. Older history isn't paged in the MVP.
-5. **Only client-facing fields leave the server.**
-   - Not sent: `github_id`, `full_name`, `source_key`, delivery IDs and internal row IDs. The one exception is the activity `id`, which the live feed will need to avoid showing an event twice.
-   - The endpoint is public and has no login (MVP decision), so it returns only what the page shows.
+1. **Region: Central US,** for everything. The user first chose East US 2, but this free trial can't create Azure SQL there or in East US: "Provisioning is restricted in this region". Central US, West US 3 and Canada East accepted it.
+2. **Hosting: Azure Container Apps, at the cheapest setting that still works properly.**
+   - A Consumption-only environment, so there's no environment fee.
+   - The app runs at 0.25 vCPU and 0.5 GiB.
+   - **Exactly one replica** (min = max = 1):
+     - one replica, so there's no cold start, and webhooks are answered fast;
+     - no more than one, because Flask-SocketIO needs a single process. More replicas would need a message queue.
+   - Scaling to zero would save about $4 a month, but each cold start takes several seconds, and that risks GitHub's 10-second webhook limit.
+   - Single revision mode: a deploy replaces the running revision once the new one is ready.
+3. **Container registry: GHCR, with a public image.** It's free, and Container Apps pulls it without credentials. The image holds no secrets.
+4. **Database logins: two SQL logins.**
+   - **The server admin,** used only from your machine, for migrations and the CLI commands.
+   - **A contained user, `portfull_app`,** with read and write rights only, for the app.
+   - A managed identity, which is passwordless, is a V1 candidate.
+5. **Migrations and CLI commands run from your machine,** before any deploy that needs them. The app login then needs no schema rights, and a failed migration can't stop the container from starting.
+6. **Network: Azure SQL allows Azure services,** the `0.0.0.0` rule, plus your IP only while you work.
+   - Container Apps' outbound IP addresses "might change over time" (Microsoft's wording), so a firewall rule for the app's own addresses wouldn't last.
+   - A fixed address needs a NAT gateway, about $35 a month. A private endpoint costs about $8 a month. Both need the environment in a virtual network, which is fixed when an environment is created, so either means recreating the environment and a new default URL. Both are out of scope for the MVP; the private endpoint is the V1 candidate.
+   - What still protects the database: TLS, a 32-character password, and an app login that can't change the schema.
+7. **Secrets: Container Apps secrets.** The environment variables `DATABASE_URL`, `GITHUB_WEBHOOK_SECRET` and `SECRET_KEY` reference them with `secretref:`.
+   - Claude sets them from `.env.azure` through a temporary YAML file that's deleted afterwards. No value is typed or printed.
+   - Key Vault references are a V1 candidate.
+8. **Logs: Log Analytics,** with 30-day retention and a small daily ingestion cap, so logging can't add surprise cost. The live log stream works too.
+9. **Deploys: manual, from documented commands.**
+   - Each image is tagged with its Git commit SHA, never `latest`. Deploying is `az containerapp update --image ghcr.io/its-bzak/portfull:<sha>`, and rolling back is the previous tag.
+   - CI/CD with GitHub Actions is on the V1 roadmap.
+10. **Hostname: Container Apps' default** (`portfull.<environment id>.centralus.azurecontainerapps.io`), with HTTPS from the platform. A custom domain can come later.
 
-## The response
+## What the user sets up (done 2026-12-06)
 
-`GET /api/projects/<slug>` returns 200 with JSON in exactly the shape of `demoProject` in [web/demo-data.js](web/demo-data.js), so [web/render.js](web/render.js) doesn't change:
+- **An Azure free account** with MFA. The CLI token now carries `mfa`.
+- **A budget:** $30 a month, at the billing-account scope.
+- **The Azure CLI,** signed in.
+- **A GitHub classic token** with only `write:packages`. Docker is logged in to `ghcr.io` with it.
+- **`.env.azure`,** gitignored. It holds:
+  - `DATABASE_URL`, the admin;
+  - `APP_DATABASE_URL`;
+  - `APP_GITHUB_WEBHOOK_SECRET`;
+  - `APP_SECRET_KEY`.
 
-```json
-{
-  "slug": "acme-bakery",
-  "name": "Acme Bakery",
-  "summary": "New website with online ordering",
-  "status": "on_track",
-  "updatedAt": "2026-12-05T14:35:00Z",
-  "repositories": [{ "displayName": "Website", "checks": "passing" }],
-  "milestones": [{ "title": "Design", "state": "done" }],
-  "latestNote": { "body": "…", "author": "Jordan, your developer", "createdAt": "2026-12-04T11:00:00Z" },
-  "nextSteps": [{ "title": "Connect card payments to the ordering form" }],
-  "activity": [
-    { "id": 42, "kind": "checks_passed", "repository": "Website", "title": "Automated checks passed", "occurredAt": "2026-12-05T14:35:00Z" }
-  ]
-}
-```
-
-Rules:
-- **`updatedAt`** is the newest of three times:
-  - the newest activity's `occurred_at`;
-  - the newest progress note's `created_at`;
-  - the project's `created_at`.
-
-  So it's never null. `render.js` throws on a missing or invalid timestamp (`parseTimestamp`), and the schema has no `updated_at` on projects (schema v1 decision).
-- **Timestamps** are ISO 8601 in UTC with a `Z`, to the second, for example `2026-12-05T14:35:00Z`. They're read back as aware UTC through `UtcDateTime`.
-- **`checks`** is `null` until a repository's CI reports; `render.js` already shows no CI icon then.
-- **`latestNote`** is `null` when there are no notes; the page hides the callout.
-- **Ordering:**
-  - repositories by `display_name`;
-  - milestones and next steps by `position`;
-  - activity by `occurred_at`, then `id`, newest first.
-- **Titles are untrusted text** (PR and issue titles). JSON escaping is enough here, and the page writes them with `textContent`.
-
-Other responses:
-
-| Situation | Status | Body |
-|---|---|---|
-| Project found | 200 | The project, as above |
-| No project with that slug | 404 | `{"error": "project not found"}` |
-| `DATABASE_URL` not set | 503 | `{"error": "the database is not configured", "code": "database_not_configured"}` |
-| Database error | 500 | `{"error": "database error"}`, logged with the traceback |
-
-## Suggested modules
-
-- **`app/status_page.py`:** everything about turning stored data into the page's data. It has no Flask.
-  - `load_status_page(session, slug) -> dict | None` runs the queries: the project by slug; its repositories; milestones; the newest note (a `LIMIT 1` query, not the whole `progress_notes` relationship); next steps; and the newest 50 activity rows joined to their repository's `display_name`. It returns `None` for an unknown slug.
-  - `serialize_activity(event, repository_display_name) -> dict` and a `to_json_time(datetime) -> str` helper. The Socket.IO feature reuses them, so the live feed and the API can't drift apart.
-- **`app/api.py`:** the blueprint `api`, with a thin `GET /api/projects/<slug>`.
-  - It calls `database.get_session()` and `load_status_page()`, and maps the outcomes to the table above.
-  - It uses `database.<name>` at call time (CLAUDE.md §11), so tests can patch `get_session()`.
-- **`app/app.py`:**
-  - register the `api` blueprint;
-  - add `/projects/<slug>`, which serves `index.html`;
-  - turn `/` into a redirect to the demo project.
-- **`web/api.js`:** `fetchProject(slug)`. It returns `{ kind: "project", project }`, `{ kind: "no-database" }` (only for the 503 with `code: "database_not_configured"`), `{ kind: "not-found" }` or `{ kind: "error" }`. Data loading stays out of `render.js` and `index.js` (CLAUDE.md §6).
-- **`web/index.js`:**
-  - read the slug from `location.pathname` (`/projects/<slug>`), and decode it;
-  - call `fetchProject()`;
-  - choose real data, sample data with the "Sample data" tag, or an error state.
-- **`web/render.js`:** add `renderLoadError(title, message)`.
-  - It sets the page heading and summary, and hides the two panes.
-  - Like everything in `render.js`, it uses `textContent` only.
-  - Error copy for clients: "We couldn't load this project" / "Please try again in a minute." For 404: "Project not found" / "Check the link you were sent."
+  Generated by Claude's scripts, with nothing printed. The user copies them into a password manager.
+- **Still to do:** upgrade the trial to pay-as-you-go once its first billing cycle ends, around 2027-01-05. If the trial isn't upgraded, the subscription and the demo are switched off.
 
 ## Slices (one commit each)
 
-1. **Plan:** this file.
-2. **Queries and serialization:** `app/status_page.py`.
-   - Tests without a database: serialization from in-memory model objects, `updatedAt`, timestamp format, `latestNote: null`, and the field allowlist.
-   - Database tests: queries, ordering, the 50-event limit, and project isolation.
-3. **API:** `app/api.py`, registered in `app/app.py`, with route tests both with and without the database.
-4. **Page URLs:**
-   - `/projects/<slug>` and the redirect from `/`.
-   - Update `test_routes.py`, and the fresh-interpreter test in `test_seed.py`, which requests `/`, for the new behavior.
-5. **Frontend:** `web/api.js`, `index.js` and `renderLoadError()`. Check it in a real browser (see "Done when").
+1. **This plan.**
+2. **Container image.** Done; see "Slice 2 results".
+3. **Azure SQL.** Done; see "Slice 3 results".
+4. **Container Apps:**
+   - Create the environment `portfull-env`: Consumption, Central US, with its Log Analytics workspace. Then set the workspace's retention and daily cap.
+   - Create the app `portfull` from `ghcr.io/its-bzak/portfull:4f2e253` with:
+     - external ingress on target port 8000, HTTPS only;
+     - 0.25 vCPU and 0.5 GiB;
+     - min and max replicas of 1, in single revision mode;
+     - the three secrets and the environment variables that reference them.
+   - Add the SQL firewall rule that allows Azure services.
+5. **Verify,** with everything in "Done when". Then remove the `dev-machine` firewall rule.
 6. **Docs:**
-   - README: tick "Build client-facing project status page". Update "How it works" and "Running locally": the page shows real data with a database, and sample data without one.
-   - CLAUDE.md §4: the new modules, and `web/api.js`.
-   - `repository.md` and `session_memory.md`.
-
-## Out of scope
-
-The next features, each in its own PR:
-- **Socket.IO live feed:** broadcasting stored activity after a webhook commits. This feature only makes `serialize_activity()` reusable.
-- **Entering progress notes, milestones and next steps.** There's no editor or CLI yet; only `seed-demo` writes them. That's why "Add plain-English progress and manually maintained next steps" stays unticked on the roadmap.
-- **Hosting and deployment,** and the hosted SQL Server. Decided on 2026-12-06: Azure App Service (B1 Linux, running a container) plus Azure SQL Database (Basic). That's the next feature, with its ADR.
-- **Paging older activity,** caching and rate limiting.
-- **Refreshing "Last updated" and the day headings** while the page stays open (a known UI gap, from the UI skeleton notes).
-
-## Tests
-
-- **Without a database:**
-  - `serialize_activity` and `to_json_time`: they emit UTC with `Z`, and they convert other offsets.
-  - `updatedAt` takes the newest of activity, note and project, and falls back to `created_at`.
-  - The response's top-level keys and the activity keys match the keys `demoProject` uses. Parse `web/demo-data.js` with a regular expression, the way `test_models.py` parses `render.js`.
-  - The API answers 503 when `DATABASE_URL` is unset, and builds no engine.
-  - `/projects/<anything>` serves the HTML page, and `/` redirects to `/projects/acme-bakery`.
-- **With the database** (the rolled-back `session`, with `get_session` patched through the `app_session` fixture):
-  - An unknown slug → 404.
-  - The seeded project's milestones, note and next steps come back in order.
-  - Only the project's own repositories and activity are returned, not another project's.
-  - Activity is newest first, cut to 50, and carries the repository's display name.
-  - The newest of several notes is returned.
-  - `checks: null` until CI reports, then the stored value.
-  - No `github_id`, `full_name` or `source_key` appears anywhere in the JSON.
-  - End to end in the test client: post a signed webhook for a connected repository, then `GET` the API, and the new activity is first.
+   - **`docs/deploy.md`:** first-time setup, redeploying, rolling back, adding your IP for maintenance, logs, costs, and the trial upgrade.
+   - **ADR `docs/decisions/0001-host-on-azure-container-apps.md`:** App Service, why it was blocked, Container Apps, and the trade-offs.
+   - **README:** the two roadmap ticks, a "Hosting" design-decision row, the demo link, and production configuration.
+   - **CLAUDE.md:**
+     - §1, the status;
+     - §2, infrastructure;
+     - §4, the new files;
+     - §5, the Docker and deploy commands;
+     - §11, the gotchas that will last.
+   - **`repository.md` and `session_memory.md`.**
 
 ## Done when
 
-- [x] `/projects/acme-bakery` shows the seeded milestones, note and next steps, and the activity stored from connected repositories, read from SQL Server.
-- [x] A signed delivery sent to the local server appears on the page after a reload.
-- [x] With no `DATABASE_URL`, the page still shows the sample data with the "Sample data" tag.
-- [x] An unknown slug shows "Project not found". A database failure shows the error state, not sample data.
-- [x] `/` redirects to the demo project.
-- [x] Every test in "Tests" exists and passes, and `pytest` still passes without Docker.
-- [x] Checked in a real browser, at desktop width and at 390 px: no console errors and no horizontal overflow.
-- [x] The docs from slice 6 are updated.
+- [x] The image builds on this machine. On the Compose network, it serves the page with data from the local SQL Server and stores a signed delivery.
+- [x] `https://<app host>/` redirects to `/projects/acme-bakery`, which shows the seeded demo from Azure SQL without the "Sample data" tag. It renders in Chrome at 1280 and 390 px with no overflow and no script errors.
+- [x] A signed `ping` to `https://<app host>/webhooks/github` gets 200 `ignored`, and a wrong signature gets 401.
+- [x] The app connects as `portfull_app`, which can't change the schema. Its `CREATE TABLE` fails; this was checked in slice 3.
+- [x] Exactly one replica runs, with external HTTPS ingress, and secrets are referenced, not stored as plain environment variables.
+- [x] The container logs show requests and no secrets.
+- [x] Azure SQL's firewall holds only the Azure-services rule; `dev-machine` is removed.
+- [x] A budget alert exists.
+- [x] `pytest` passes, both with and without the local database: 268 passed with SQL Server; 214 passed and 54 skipped with `DATABASE_URL` blank (2026-12-06).
+- [x] The docs from slice 6 are written.
 
-## Implementation notes (2026-12-06)
+## Slice 2 results (2026-12-06)
 
-- **Tests:** 252 pass with SQL Server. With `DATABASE_URL` blank, 198 pass and 54 are skipped.
-- **Browser check:** headless Chrome over the DevTools protocol, at 1280 and 390 px. The cases:
-  - the database;
-  - no database (sample data);
-  - an unknown slug, and a malformed escape (`/projects/%E0`);
-  - a database outage (500);
-  - from a stub server: a host's 503 with no code, a 200 that isn't JSON, and data `render.js` can't draw.
+- **The image:** `portfull:dev`, 270 MB.
+  - `pyodbc.drivers()` lists `ODBC Driver 18 for SQL Server`, and `ldd` finds no missing libraries.
+  - It runs as UID 10001.
+  - It holds only `app/` (without its tests) and `web/`: no `.env` and no virtual environment.
+- **On the Compose network against the local SQL Server:**
+  - The API returns the seeded demo, and an unknown slug gets 404.
+  - Signed push, pull request and CI deliveries were stored.
+  - In headless Chrome at 1280 and 390 px, the page showed them, with no overflow and no script errors.
+- **Without `DATABASE_URL`:** the API answers 503, and the page shows the labelled sample data.
+- **The container log** shows gunicorn's start and the access log only: no password, webhook secret or `DATABASE_URL`.
+- **Tests:** 268 pass with SQL Server. With `DATABASE_URL` blank, 214 pass and 54 are skipped.
+- **Pushed** as `ghcr.io/its-bzak/portfull:4f2e253`, and made public by the user. An anonymous manifest pull gets 200.
 
-  None overflowed or threw. The only console lines were Chrome's network log for the deliberate non-2xx responses, and the page's own `console.error` for the broken stub responses.
-- **End to end:** `connect-repo` for `octo-org/website`, then signed push, pull request and CI deliveries to `flask run` with a throwaway secret. After a reload, all three appeared on `/projects/acme-bakery`, with "Website" passing under Parts. The test rows were removed afterwards.
-- **Beyond the plan (small UI fixes found in the browser check):**
-  - The properties and panes stay hidden until `renderProject()` finishes. So loading shows only the heading, and a render that throws can't leave a half-drawn page.
-  - The Parts row is hidden while a project has no connected repository.
-  - An empty breadcrumb item no longer leaves a stray "/".
-  - When the panes are hidden, the footer drops its top rule, so there's no double line.
-- **Known gaps:**
-  - During a database outage, the page shows "Loading project…" for about 16 seconds before the error, because of the ODBC driver's 15-second login timeout. Revisit the timeout with the hosting feature.
-  - The footer says the page "updates automatically", which is true only once Socket.IO exists.
+## Slice 3 results (2026-12-06)
 
-## Where to find things
+- **Created in Central US:**
+  - the resource group `portfull-rg`;
+  - the server `portfull-sql-m878gr`, with SQL authentication and minimum TLS 1.2;
+  - the database `portfull`: Basic, 5 DTU, 2 GB, locally redundant backups, collation `SQL_Latin1_General_CP1_CI_AS` (the same as the local server).
+- **`.env.azure`** was generated with nothing printed. No secret appeared in the Azure CLI's files under `~/.azure`.
+- **Migrated and seeded through `dotenv -f .env.azure run --`:**
+  - `alembic upgrade head` ran `8b10832b8e63` on the empty database;
+  - `alembic check` found no differences;
+  - `seed-demo` added Acme Bakery.
+- **`portfull_app`:**
+  - reads the demo through `load_status_page()`;
+  - can insert a delivery (the test was rolled back);
+  - gets "permission denied" on `CREATE TABLE`.
 
-- [web/demo-data.js](web/demo-data.js): the response shape, with comments on each field and each activity `kind`.
-- [web/render.js](web/render.js):
-  - `renderProject()` takes the whole response.
-  - `prependActivityItem()` is for the live feed later.
-  - `parseTimestamp()` throws on an invalid date.
-  - `CONNECTION_STATES` holds the tag states.
-- [web/index.js](web/index.js): today it renders `demoProject`, and its comments describe this feature.
-- [app/models.py](app/models.py):
-  - `Project` and `Repository`, with `display_name` and `checks_state`;
-  - `ActivityEvent`, indexed on (`repository_id`, `occurred_at`);
-  - `Milestone`, `ProgressNote` and `NextStep`.
-- [app/seed.py](app/seed.py): `DEMO_PROJECT_SLUG` and the demo's written progress.
-- [app/webhooks.py](app/webhooks.py): the pattern for a thin blueprint, `DatabaseConfigError` → 500 vs 503, and `SQLAlchemyError` handling.
-- [app/tests/conftest.py](app/tests/conftest.py): the `session`, `app_session` and `load_payload` fixtures.
-- [app/tests/test_webhooks.py](app/tests/test_webhooks.py): `sign()` and `post_delivery()` for the end-to-end test.
-- [app/tests/test_models.py](app/tests/test_models.py): `keys_of_render_js_object()`, the pattern for reading keys out of a JS file.
+## Slices 4 and 5 results (2026-12-06)
+
+- **Created in Central US:**
+  - the Log Analytics workspace `portfull-logs`: PerGB2018, 30-day retention, a 0.1 GB daily cap;
+  - the environment `portfull-env`: workload profiles, with only the Consumption profile, not zone-redundant. Its default domain is `purplerock-1631c0cd.centralus.azurecontainerapps.io`;
+  - the app `portfull`, from `ghcr.io/its-bzak/portfull:4f2e253`:
+    - 0.25 vCPU and 0.5 GiB;
+    - min and max 1 replica, in single revision mode;
+    - external ingress on port 8000, with HTTP redirected to HTTPS;
+    - the secrets `database-url`, `github-webhook-secret` and `secret-key`, referenced by `DATABASE_URL`, `GITHUB_WEBHOOK_SECRET` and `SECRET_KEY`. No environment variable holds a plain value;
+  - the SQL firewall rule `AllowAllWindowsAzureIps`. `dev-machine` was removed after the checks.
+- **The demo:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
+- **Checked over HTTPS:**
+  - `/` gets 302 to `/projects/acme-bakery`, in 0.3 s.
+  - The API returns the seeded Acme Bakery from Azure SQL: 5 milestones, 4 next steps, no activity yet. An unknown slug gets 404.
+  - `/index.js` is served as `text/javascript`, and `http://` gets 301 to `https://`.
+  - In headless Chrome at 1280 and 390 px: the seeded demo, no "Sample data" tag, no overflow, no console messages.
+  - A signed `ping` got 200 `ignored` in 0.18 s, and the app stored its delivery as `portfull_app`. A wrong signature got 401, and nothing was stored. The test delivery was deleted afterwards.
+- **Logs:**
+  - The console log shows gunicorn's start, with one `gthread` worker, and the access log. The system log shows the revision's events.
+  - Neither holds any of the four secrets (the webhook secret, the Flask key and both database passwords), and neither do the Azure CLI's files under `~/.azure`.
+  - Console logs reach Log Analytics, in `ContainerAppConsoleLogs_CL`.
+
+## Out of scope
+
+- **Socket.IO:** the next feature. This one only makes sure the ingress and the single process are ready for it.
+- **GitHub Actions CI/CD:** a V1 roadmap item.
+- **Also deferred:**
+  - a custom domain;
+  - Key Vault references;
+  - a managed identity for the database;
+  - a private endpoint for SQL;
+  - autoscaling;
+  - Application Insights.
+- **Registering webhooks on the demo repositories, and the backfill:** those come with the demo repositories feature.
+- **Showing delivery outcomes in production logs.** They're logged at INFO, and nothing configures logging under gunicorn. GitHub's "Recent Deliveries" page shows each response, which is enough for the MVP.
 
 ## Gotchas
 
-- **`render.js` throws on a bad timestamp.** Every time the API returns must be a valid ISO string; `updatedAt` especially must never be null.
-- **Don't load the whole `progress_notes` relationship** for the latest note. It's ordered oldest first and grows forever, so query the newest one with `LIMIT 1`.
-- **Static paths must stay absolute** in `index.html` (`/styles.css`, `/index.js`), or the page breaks under `/projects/<slug>/`.
-- **The page route must not need the database.** Serving `index.html` for any slug keeps the page loading without SQL Server. Whether the project exists is the API's answer, not the page route's.
-- **Slugs in URLs:** decode with `decodeURIComponent` in JavaScript, and encode with `encodeURIComponent` when building the API URL.
-- **A 503 isn't always ours:** App Service and other proxies answer 503 when the app is down. Only the API's `code: "database_not_configured"` means sample data.
-- **No pyodbc at import time** (CLAUDE.md §11): `api.py` and `status_page.py` may import SQLAlchemy and `models`, but never build an engine at import.
+- **`.env` must never get into the image.** `.dockerignore` excludes it, and a test checks that. Under gunicorn nothing loads `.env`; Container Apps passes configuration as environment variables.
+- **The CPU architecture:** Container Apps runs amd64 images. This machine is amd64. An ARM Mac would need `--platform linux/amd64`.
+- **One gunicorn worker and one replica:** Flask-SocketIO can't share connections across processes. Its docs use `--threads 100` with `simple-websocket`; the Socket.IO feature revisits the thread count.
+- **gunicorn 27's control socket:** by default it's created in the user's home directory, and the image's user has none. The image runs with `--no-control-socket`.
+- **Changing a secret doesn't restart the app.** Existing revisions keep the old value until a new revision is deployed or the revision restarts.
+- **Container Apps' outbound IPs can change,** so the SQL firewall can't pin them (decision 6).
+- **Ingress request timeout is 240 seconds.** That's fine for HTTP. Socket.IO's heartbeat, every 25 seconds, keeps WebSockets alive.
+- **Azure SQL closes idle connections.** `database.get_engine()` already uses `pool_pre_ping=True`, so stale ones are replaced.
+- **The hosted `DATABASE_URL`:** `mssql+pyodbc://portfull_app:<password>@portfull-sql-m878gr.database.windows.net:1433/portfull?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes`. A contained user only logs in when the URL names the database. Never log it.
+- **Secrets on a command line stay in PowerShell's history** (PSReadLine), and an `&` in a value breaks `az` (a `.cmd` file) on Windows. Pass secrets in files that are deleted afterwards.
+- **`az` on Windows is a `.cmd` file.** An `&` in an `az rest --url` is read by cmd.exe, so pass query parameters with `--url-parameters`. Parentheses in `--query` break it too.
+- **The demo's lifetime:** a free-account subscription is disabled after 30 days unless it's upgraded to pay-as-you-go.
+- **Free trials can't create Azure SQL in some regions,** including East US and East US 2 at the time. Check `Microsoft.Sql/locations/<region>/capabilities`: `reason` says "Provisioning is restricted".
+- **A free trial starts with App Service quota 0** for every tier, even F1, at least in Central US and West US 3. Read it at `Microsoft.Web/locations/<region>/providers/Microsoft.Quota/quotas`.
+- **Quota requests need an MFA-authenticated sign-in** (`MFARequired`). A CLI token whose `amr` is only `pwd` is refused.
+- **Budgets on a Microsoft Customer Agreement** can sit at the billing-account scope. `az consumption budget list` (subscription scope) doesn't show them.
+- **`az monitor log-analytics query` needs a CLI extension,** and in a non-interactive shell its install prompt fails. Call the query API through `az rest --resource https://api.loganalytics.io` instead.
+- **`az containerapp logs show --type system`** only accepts `--format json`.
+
+## References
+
+- [ODBC Driver for SQL Server on Linux (Debian steps)](https://learn.microsoft.com/en-us/sql/connect/odbc/linux-mac/installing-the-microsoft-odbc-driver-for-sql-server?view=sql-server-ver17)
+- [Container Apps billing](https://learn.microsoft.com/en-us/azure/container-apps/billing): free grants, idle rates
+- [Container Apps networking](https://learn.microsoft.com/en-us/azure/container-apps/networking): outbound IPs "might change over time"
+- [Container Apps ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview): WebSockets, the 240-second timeout, HTTPS
+- [Container Apps scaling](https://learn.microsoft.com/en-us/azure/container-apps/scale-app)
+- [Container Apps secrets](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets)
+- [Container Apps log options](https://learn.microsoft.com/en-us/azure/container-apps/log-options)
+- [Flask-SocketIO deployment](https://flask-socketio.readthedocs.io/en/latest/deployment.html)
+- [Working with the GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+- [Azure SQL Database single database pricing](https://azure.microsoft.com/en-us/pricing/details/azure-sql-database/single/)
+- [Avoid charges with your Azure free account](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/avoid-charges-free-account)

@@ -1,0 +1,18 @@
+# The build context is an allow-list: everything is excluded, then only what
+# the Dockerfile copies is let back in. A new file at the repo root stays out
+# of the image unless it's added here. app/tests/test_container.py checks it.
+*
+!app/
+!web/
+
+# Never in an image, wherever they are: secrets and local environments.
+**/.env
+**/.env.*
+**/.venv/
+**/venv/
+
+# Not needed to run the app.
+app/tests/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/

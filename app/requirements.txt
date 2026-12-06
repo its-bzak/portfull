@@ -7,6 +7,8 @@ pyodbc==5.5.0
 alembic==1.20.1
 # Loads .env for `flask run` and the tests
 python-dotenv==1.2.4
+# Production server in the Docker image (Linux only; locally, use `flask run`)
+gunicorn==27.0.1
 
 # Testing
 pytest==9.2.0
