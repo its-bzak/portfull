@@ -7,6 +7,7 @@ from flask import Flask, Response
 # database.get_engine() loads, on first use. So the status page still starts
 # on machines without a database or the ODBC driver (see CLAUDE.md).
 import database
+from api import api
 from repositories import ConnectRepositoryError, check_display_name, check_full_name, connect_repository
 from seed import DEMO_PROJECT_SLUG, seed_demo_project
 from webhooks import webhooks
@@ -22,6 +23,7 @@ app = Flask(__name__, static_folder=WEB_DIR, static_url_path="")
 # Flask refuses it with 413 before reading it into memory.
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 app.register_blueprint(webhooks)
+app.register_blueprint(api)
 
 
 @app.get("/")
