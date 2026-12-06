@@ -1,8 +1,10 @@
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import click
 from flask import Flask, Response, redirect, url_for
+from sqlalchemy.orm import Session
 
 # Importing these loads SQLAlchemy but not pyodbc, which only
 # database.get_engine() loads, on first use. So the status page still starts
@@ -11,7 +13,7 @@ import database
 from api import api
 from live import socketio
 from repositories import ConnectRepositoryError, check_display_name, check_full_name, connect_repository
-from seed import DEMO_PROJECT_SLUG, seed_demo_project
+from seed import DEMO_PROJECT_SLUG, PLAYGROUND_PROJECT_SLUG, seed_demo_project, seed_playground_project
 from webhooks import webhooks
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -53,19 +55,29 @@ def status_page(slug: str) -> Response:
 @app.cli.command("seed-demo")
 def seed_demo_command() -> None:
     """Add the Acme Bakery demo project to the database (safe to run again)."""
+    _run_seed(seed_demo_project, "the Acme Bakery demo project")
+
+
+@app.cli.command("seed-playground")
+def seed_playground_command() -> None:
+    """Add the Playground project to the database (safe to run again)."""
+    _run_seed(seed_playground_project, f'the Playground project ("{PLAYGROUND_PROJECT_SLUG}")')
+
+
+def _run_seed(seed: Callable[[Session], bool], description: str) -> None:
     try:
         session = database.get_session()
     except database.DatabaseConfigError as error:
         raise click.ClickException(str(error)) from error
 
     with session:
-        added = seed_demo_project(session)
+        added = seed(session)
         session.commit()
 
     if added:
-        click.echo("Added the Acme Bakery demo project.")
+        click.echo(f"Added {description}.")
     else:
-        click.echo("The Acme Bakery demo project already exists; nothing changed.")
+        click.echo(f"{description[0].upper()}{description[1:]} already exists; nothing changed.")
 
 
 @app.cli.command("connect-repo")

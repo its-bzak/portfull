@@ -156,6 +156,7 @@ def test_unknown_project_suggests_seeding_the_demo(app_session: Session) -> None
     assert result.exit_code == 1
     assert 'There is no project "no-such-project"' in result.output
     assert "seed-demo" in result.output
+    assert "seed-playground" in result.output
     assert connected(app_session) is None
 
 
