@@ -16,7 +16,7 @@ import api
 import database
 import models
 from app import app
-from seed import DEMO_MILESTONES, DEMO_NEXT_STEPS, DEMO_PROJECT_SLUG, seed_demo_project
+from seed import DEMO_MILESTONES, DEMO_PROJECT_SLUG, seed_demo_project
 
 # The webhook tests' helpers, for the end-to-end test: sign and post like GitHub.
 from test_webhooks import SECRET, encode, post_delivery
@@ -109,8 +109,10 @@ def test_returns_the_demo_projects_written_progress(client: FlaskClient, app_ses
     assert page["slug"] == DEMO_PROJECT_SLUG
     assert page["name"] == "Acme Bakery"
     assert [(item["title"], item["state"]) for item in page["milestones"]] == DEMO_MILESTONES
-    assert [item["title"] for item in page["nextSteps"]] == DEMO_NEXT_STEPS
-    assert page["latestNote"]["author"] == "Jordan, your developer"
+    # A database seeded earlier keeps its older notes, so check the shape only.
+    assert page["notes"]
+    assert all(set(note) == {"id", "body", "author", "createdAt"} for note in page["notes"])
+    assert "nextSteps" not in page
     assert page["updatedAt"].endswith("Z")
 
 

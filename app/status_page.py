@@ -20,12 +20,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from models import ActivityEvent, Milestone, NextStep, ProgressNote, Project, Repository
+from models import ActivityEvent, Milestone, ProgressNote, Project, Repository
 
 # The feed shows the newest events across the project's repositories; older
 # history isn't paged in the MVP. web/index.js keeps an open page to the same
 # number of items.
 ACTIVITY_LIMIT = 50
+
+# The developer's newest notes, newest first. The page shows five and the
+# rest on request; older notes aren't paged in the MVP.
+NOTE_LIMIT = 20
 
 # A playground shows only this much recent activity: the page stays fresh,
 # and an unwanted title doesn't stay up for long.
@@ -55,6 +59,20 @@ def serialize_activity(event: ActivityEvent, repository_display_name: str) -> di
     }
 
 
+def serialize_note(note: ProgressNote) -> dict[str, Any]:
+    """One message from the developer, as the page's updates list shows it.
+
+    The author is a GitHub username for a note from an /update comment; the
+    comment's ID stays on the server, like other GitHub IDs.
+    """
+    return {
+        "id": note.id,
+        "body": note.body,
+        "author": note.author,
+        "createdAt": to_json_time(note.created_at),
+    }
+
+
 def serialize_repository(repository: Repository) -> dict[str, Any]:
     """One part of the project, with the state of its automated checks (null until CI reports)."""
     return {"displayName": repository.display_name, "checks": repository.checks_state}
@@ -81,17 +99,22 @@ def serialize_status_page(
     *,
     repositories: Sequence[Repository],
     milestones: Sequence[Milestone],
-    latest_note: ProgressNote | None,
-    next_steps: Sequence[NextStep],
+    notes: Sequence[ProgressNote],
     activity: Sequence[tuple[ActivityEvent, str]],
 ) -> dict[str, Any]:
-    """Build the page's data from loaded rows; activity pairs each event with its repository's display name."""
+    """Build the page's data from loaded rows.
+
+    notes are the newest first; activity pairs each event with its
+    repository's display name.
+    """
     # Projects have no updated_at column (schema v1): "last updated" is the
     # newest thing the client can see. The project's creation time is the
     # fallback, so updatedAt is never null; render.js throws on a missing time.
-    candidates = [project.created_at, *(event.occurred_at for event, _ in activity)]
-    if latest_note is not None:
-        candidates.append(latest_note.created_at)
+    candidates = [
+        project.created_at,
+        *(event.occurred_at for event, _ in activity),
+        *(note.created_at for note in notes),
+    ]
 
     return {
         "slug": project.slug,
@@ -101,14 +124,7 @@ def serialize_status_page(
         "updatedAt": to_json_time(max(candidates)),
         "repositories": [serialize_repository(repository) for repository in repositories],
         "milestones": [{"title": milestone.title, "state": milestone.state} for milestone in milestones],
-        "latestNote": None
-        if latest_note is None
-        else {
-            "body": latest_note.body,
-            "author": latest_note.author,
-            "createdAt": to_json_time(latest_note.created_at),
-        },
-        "nextSteps": [{"title": step.title} for step in next_steps],
+        "notes": [serialize_note(note) for note in notes],
         "activity": [serialize_activity(event, display_name) for event, display_name in activity],
         "playground": serialize_playground(project, repositories),
     }
@@ -124,17 +140,7 @@ def load_status_page(session: Session, slug: str) -> dict[str, Any] | None:
     milestones = session.scalars(
         select(Milestone).where(Milestone.project_id == project.id).order_by(Milestone.position, Milestone.id)
     ).all()
-    # Only the newest note: the progress_notes relationship loads them all,
-    # oldest first, and the list only grows.
-    latest_note = session.scalars(
-        select(ProgressNote)
-        .where(ProgressNote.project_id == project.id)
-        .order_by(ProgressNote.created_at.desc(), ProgressNote.id.desc())
-        .limit(1)
-    ).first()
-    next_steps = session.scalars(
-        select(NextStep).where(NextStep.project_id == project.id).order_by(NextStep.position, NextStep.id)
-    ).all()
+    notes = _load_notes(session, project.id)
     activity_query = (
         select(ActivityEvent, Repository.display_name)
         .join(Repository, ActivityEvent.repository_id == Repository.id)
@@ -150,20 +156,21 @@ def load_status_page(session: Session, slug: str) -> dict[str, Any] | None:
         project,
         repositories=repositories,
         milestones=milestones,
-        latest_note=latest_note,
-        next_steps=next_steps,
+        notes=notes,
         activity=[(event, display_name) for event, display_name in activity_rows],
     )
 
 
 def load_live_update(
-    session: Session, repository_id: int, stored: Sequence[ActivityEvent]
+    session: Session, repository_id: int, stored: Sequence[ActivityEvent], *, notes_changed: bool = False
 ) -> tuple[str, dict[str, Any]]:
     """Return the project's slug, and what its open pages need after a delivery for this repository.
 
     The update holds the new activity, if any, and all of the project's
     repositories, because a delivery can change a repository's checks
-    without adding activity (a workflow run that has only started).
+    without adding activity (a workflow run that has only started). When
+    the developer's notes changed, it also holds all of them, as the page
+    loads them: an edit or a removal then needs no merging on the page.
     """
     repository = session.get(Repository, repository_id)
     if repository is None:
@@ -172,10 +179,27 @@ def load_live_update(
     if slug is None:
         raise LookupError(f"Repository {repository_id} has no project.")
 
-    return slug, {
+    update: dict[str, Any] = {
         "activity": [serialize_activity(event, repository.display_name) for event in stored],
         "repositories": [serialize_repository(each) for each in _load_repositories(session, repository.project_id)],
     }
+    if notes_changed:
+        update["notes"] = [serialize_note(note) for note in _load_notes(session, repository.project_id)]
+    return slug, update
+
+
+def _load_notes(session: Session, project_id: int) -> Sequence[ProgressNote]:
+    """The project's newest notes, newest first, up to NOTE_LIMIT.
+
+    Not the progress_notes relationship: it loads them all, oldest first,
+    and the list only grows.
+    """
+    return session.scalars(
+        select(ProgressNote)
+        .where(ProgressNote.project_id == project_id)
+        .order_by(ProgressNote.created_at.desc(), ProgressNote.id.desc())
+        .limit(NOTE_LIMIT)
+    ).all()
 
 
 def _load_repositories(session: Session, project_id: int) -> Sequence[Repository]:
