@@ -19,7 +19,11 @@ Current development context for Portfull. Verify against the codebase and Git st
   - The merged feature branches were deleted on 2026-12-06.
   - `gh` isn't installed, so PRs are opened from a prefilled compare link.
 - **Status page API: done on `feature/status-page-api`, pushed to origin on 2026-12-06.** The PR into `main` isn't opened yet. Compare link: https://github.com/its-bzak/portfull/pull/new/feature/status-page-api. See "Status page API" below.
-- **Current feature: hosting on Azure, planned in `agent_plan.md` on `feature/azure-hosting`** (branched from `a50d0d1`). The user confirmed all seven decisions on 2026-12-06, with East US 2 as the region: GHCR, two SQL logins, migrations from the dev machine, a firewall limited to outbound IPs, manual SHA-tagged deploys and the unique hostname. The container slice needs no Azure account. The Azure slices wait for the user's account, MFA, Azure CLI login and GHCR token.
+- **Current feature: hosting on Azure, planned in `agent_plan.md` on `feature/azure-hosting`** (branched from `a50d0d1`). The user confirmed all seven decisions on 2026-12-06: GHCR, two SQL logins, migrations from the dev machine, a firewall limited to outbound IPs, manual SHA-tagged deploys and the unique hostname. The region moved from East US 2 to **Central US**, because the free trial can't create Azure SQL in East US or East US 2.
+  - **Done:** the container image (`acaa627`) and Azure SQL: `portfull-rg`, server `portfull-sql-m878gr`, and database `portfull` on Basic, migrated and seeded, with the `portfull_app` login. See the `agent_plan.md` slice results.
+  - **`.env.azure`** (gitignored) holds the admin `DATABASE_URL` and `APP_DATABASE_URL`.
+  - **A firewall rule `dev-machine`** allows the user's IP. Remove it after slice 4.
+  - **Next:** slice 4, App Service.
 - **Hosting is decided (2026-12-06): option A.** That's Azure App Service, B1 Linux running a container, plus Azure SQL Database Basic. It's the next feature after the API, with the first ADR. See "Hosting options".
 - **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: both end-to-end checks removed their test rows.
 - **Tests:** 252 passed with SQL Server running. With `DATABASE_URL` blank, 198 pass and 54 are skipped.
