@@ -177,12 +177,12 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 - [x] Run SQL Server locally in Docker
 - [ ] Provision a hosted SQL Server instance
 - [x] Create database models and the first Alembic migration
-- [ ] Build the webhook endpoint with signature verification and delivery deduplication
+- [x] Build the webhook endpoint with signature verification and delivery deduplication
 - [ ] Backfill repository history through the GitHub REST API
 - [ ] Implement live activity feed with Socket.IO
 - [ ] Build client-facing project status page
 - [ ] Add plain-English progress and manually maintained next steps
-- [ ] Write pytest tests for webhook handling
+- [x] Write pytest tests for webhook handling
 - [ ] Configure demo using real repositories and register their webhooks
 - [ ] Deploy publicly accessible demo
 - [ ] Add README screenshot, demo link, and project motivation
@@ -239,11 +239,11 @@ Run the tests from the repository root:
 pytest
 ```
 
-The status page doesn't need SQL Server, Docker or a webhook tunnel. To work on the database features, run SQL Server locally in Docker as described in [docs/setup.md](docs/setup.md).
+The status page doesn't need SQL Server, Docker or a webhook tunnel. To work on the database and webhook features, run SQL Server locally in Docker as described in [docs/setup.md](docs/setup.md), which also shows how to send signed test deliveries to the local server.
 
 ### Configuration
 
-Portfull uses environment variables, which `flask run` and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. Only `DATABASE_URL` is read so far; the others are for upcoming features.
+Portfull uses environment variables, which `flask run` and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. `DATABASE_URL` and `GITHUB_WEBHOOK_SECRET` are read so far; the others are for upcoming features.
 
 | Variable | Purpose |
 |---|---|

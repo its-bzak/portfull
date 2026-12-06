@@ -1,6 +1,6 @@
 # Local development setup
 
-The status page runs without any of this; see [Running locally](../README.md#running-locally) in the README. This guide sets up what database work needs: Microsoft SQL Server running locally in Docker, the app connected to it, and its tables and demo data created.
+The status page runs without any of this; see [Running locally](../README.md#running-locally) in the README. This guide sets up what database and webhook work needs: Microsoft SQL Server running locally in Docker, the app connected to it, its tables and demo data created, and signed webhook deliveries sent to the local server.
 
 ## Prerequisites
 
@@ -80,7 +80,111 @@ This adds the Acme Bakery demo project: its milestones, latest progress note and
 pytest -m database
 ```
 
-This runs only the tests that need SQL Server. They connect with `DATABASE_URL`, check that the schema matches the models, and test the tables' constraints. Each test runs in a transaction that's rolled back, so your data is left as it was. A plain `pytest` runs them too whenever `DATABASE_URL` is set, and skips them when it isn't.
+This runs only the tests that need SQL Server. They connect with `DATABASE_URL`, check that the schema matches the models, and test the tables' constraints and webhook storage. Each test runs in a transaction that's rolled back, so your data is left as it was. A plain `pytest` runs them too whenever `DATABASE_URL` is set, and skips them when it isn't.
+
+## 6. Receive webhooks locally
+
+GitHub delivers activity to `POST /webhooks/github`. Every delivery must be signed with a secret shared with GitHub, and only deliveries from repositories connected to a project are stored. Until a tunnel lets GitHub reach your machine (a later task), you can send signed test deliveries to the local server yourself.
+
+### Set the webhook secret
+
+Generate a long random secret:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Put it in `.env`:
+
+```
+GITHUB_WEBHOOK_SECRET='the-generated-value'
+```
+
+When you add the webhook on GitHub, enter the same value as its secret, and choose `application/json` as its content type. Restart `flask run` after changing `.env`: Flask reads the file only at startup. Without a secret, the endpoint refuses every delivery.
+
+### Connect a repository
+
+```bash
+flask --app app/app.py connect-repo OWNER/NAME --github-id 123456789 --display-name "Website"
+```
+
+- **`--github-id`:** the `id` field at `https://api.github.com/repos/OWNER/NAME`. Webhooks are matched on it, because it stays the same when a repository is renamed or transferred.
+- **`--display-name`:** what the client sees next to the repository's activity.
+- **`--project`:** the project's slug. It defaults to `acme-bakery`, the demo project from step 4.
+
+### Send a test delivery
+
+The payloads in `app/tests/payloads/` come from a placeholder repository, `octo-org/website`, with GitHub ID `9000000000101`. Connect it, then start the app. `--debug` logs each delivery's outcome.
+
+```bash
+flask --app app/app.py connect-repo octo-org/website --github-id 9000000000101 --display-name "Website (test)"
+flask --app app/app.py run --debug
+```
+
+In a second terminal, activate the virtual environment, start `python` from the repository root, and paste this:
+
+```python
+import hashlib, hmac, os, urllib.error, urllib.request, uuid
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()  # reads GITHUB_WEBHOOK_SECRET from .env, like flask run
+
+def send(event, payload_file, delivery_id=None):
+    body = Path(payload_file).read_bytes()
+    delivery_id = delivery_id or str(uuid.uuid4())
+    secret = os.environ["GITHUB_WEBHOOK_SECRET"].strip().encode()
+    request = urllib.request.Request(
+        "http://127.0.0.1:5000/webhooks/github",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": event,
+            "X-GitHub-Delivery": delivery_id,
+            "X-Hub-Signature-256": "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest(),
+        },
+    )
+    try:
+        with urllib.request.urlopen(request) as response:
+            print(response.status, response.read().decode().strip())
+    except urllib.error.HTTPError as error:
+        print(error.code, error.read().decode().strip())
+    return delivery_id
+
+delivery = send("push", "app/tests/payloads/push.json")
+```
+
+It prints `200 {"activity":1,"status":"stored"}`. Then try these:
+
+| Call | Response |
+|---|---|
+| `send("push", "app/tests/payloads/push.json", delivery)`: the same delivery again | `200 {"status":"duplicate"}` |
+| `send("push", "app/tests/payloads/push.json")`: the same event under a new delivery ID | `200 {"activity":0,"status":"stored"}`: the event is already stored |
+| `send("pull_request", "app/tests/payloads/pull_request_closed_merged.json")` | `200 {"activity":1,"status":"stored"}` |
+| `send("ping", "app/tests/payloads/ping.json")` | `200 {"reason":"ping","status":"ignored"}` |
+
+The other payloads are `pull_request_opened.json` (event `pull_request`), `issues_opened.json` and `issues_closed.json` (event `issues`), and `workflow_run_completed.json` (event `workflow_run`).
+
+The endpoint's other answers:
+
+| Status | When |
+|---|---|
+| 200 `ignored`, with a `reason` | A `ping`, an event or action that isn't shown to clients, or a repository that isn't connected. The delivery is still recorded. |
+| 401 | The signature is missing or doesn't match. |
+| 400 | `X-GitHub-Delivery` isn't a UUID, `X-GitHub-Event` is missing, the body isn't a JSON object, or the payload lacks a field its event always has. |
+| 415 | The body isn't `application/json`. |
+| 413 | The body is over GitHub's 25 MB cap. |
+| 500 | `GITHUB_WEBHOOK_SECRET` or `DATABASE_URL` isn't set, or the database failed. Nothing is stored, so the delivery can be sent again. |
+
+### Remove the test repository
+
+When you're done, remove the placeholder repository. There's no command for this yet, so run this in SSMS or any SQL client:
+
+```sql
+DELETE FROM repositories WHERE github_id = 9000000000101;
+```
+
+Its activity is deleted with it. The rows in `webhook_deliveries` can stay: they're only used to recognise redeliveries.
 
 ## Optional: browse the database
 
@@ -109,6 +213,7 @@ Then open **Databases → portfull** in Object Explorer. If SSMS lists a local i
 | `alembic downgrade -1` | Undo the latest migration (its tables' data is lost) |
 | `alembic revision --autogenerate -m "add x to y"` | Draft a migration from changes to `app/models.py`. Read and edit it before committing; see `migrations/README` |
 | `alembic check` | Report whether the database matches `app/models.py` |
+| `flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name NAME` | Connect a GitHub repository to a project, so its webhook deliveries are stored |
 
 ## Troubleshooting
 
@@ -142,3 +247,15 @@ ODBC Driver 18 isn't installed, or `DATABASE_URL` names a different driver. Inst
 
 **Certificate errors, such as "the certificate chain was issued by an authority that is not trusted"**
 The local container uses a self-signed certificate, so the local URL needs `TrustServerCertificate=yes`. Don't use that setting for a hosted database.
+
+**Every webhook delivery gets `401 {"error": "invalid signature"}`**
+The secret that signed the delivery isn't the one the server has. Check that `GITHUB_WEBHOOK_SECRET` in `.env` matches the webhook's secret on GitHub exactly, then restart `flask run`, which reads `.env` only at startup. The body must also arrive exactly as it was signed: a tool that reformats the JSON breaks the signature.
+
+**Webhook deliveries get `500 {"error": "webhooks are not configured on this server"}`**
+`GITHUB_WEBHOOK_SECRET` is missing or blank in `.env`, or Flask was started before it was set. Set it as in step 6 and restart `flask run`.
+
+**Webhook deliveries are `ignored` with `"reason": "repository not connected"`**
+Connect the repository with `connect-repo`, using its GitHub ID (step 6).
+
+**GitHub shows `415` for its deliveries**
+The webhook's content type on GitHub is `application/x-www-form-urlencoded`. Edit the webhook and choose `application/json`.

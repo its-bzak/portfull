@@ -11,7 +11,7 @@
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The Flask skeleton exists; the MVP features are not built yet.
+**Current status:** MVP (in development). The schema and the webhook endpoint are built; the backfill, Socket.IO, the status page API and deployment are not yet.
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -60,12 +60,17 @@ Important architectural decisions:
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point; serves web/ at the site root; `flask seed-demo`
-│   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), check_connection()
+│   ├── app.py            # Flask entry point; serves web/ at the site root; `seed-demo`, `connect-repo`
+│   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), get_session(), check_connection()
 │   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
+│   ├── github_events.py  # Webhook signatures and event → plain-English translation (no Flask, no database)
+│   ├── deliveries.py     # record_delivery(): delivery dedup, activity storage, checks_state
+│   ├── webhooks.py       # Blueprint: POST /webhooks/github
+│   ├── repositories.py   # connect_repository() for `flask connect-repo`
 │   ├── seed.py           # Acme Bakery demo project (written progress only)
 │   ├── requirements.txt  # Python dependencies (runtime and test)
 │   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
+│       └── payloads/     # Trimmed GitHub webhook payloads (placeholder repo octo-org/website)
 ├── docs/
 │   └── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
 ├── web/                  # Frontend: static files served by Flask
@@ -111,6 +116,8 @@ alembic upgrade head                              # apply migrations
 alembic revision --autogenerate -m "add x to y"   # draft a migration; always review it
 alembic check                                     # models and database match?
 flask --app app/app.py seed-demo                  # add the Acme Bakery demo project
+flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name "Website"
+                                                  # connect a repo (--project defaults to acme-bakery)
 
 # Start development server
 flask --app app/app.py run --debug

@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** GitHub webhook endpoint: signature verification, delivery deduplication and plain-English activity
 **Branch:** `feature/webhook-endpoint` (created from `main` at `d7c5fd4`)
-**Status:** In progress. Slice 1 (this plan) was merged in PR #5; implementation continues on the same branch, fast-forwarded to `main`.
+**Status:** Implemented (slices 2–6, one commit each) on the same branch, fast-forwarded to `main` after PR #5 merged slice 1. Every Done-when item is met. Not pushed; waiting for the user's review.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -197,14 +197,14 @@ These cover the CLAUDE.md §8 minimum, and more:
 
 ## Done when
 
-- [ ] A correctly signed delivery of each supported event, from a connected repository, stores exactly one plain-English activity event.
-- [ ] A missing or wrong signature gets 401, and nothing is parsed or stored.
-- [ ] A redelivery gets 200 and stores nothing new.
-- [ ] Every test in "Tests" exists and passes, and `pytest` still passes without Docker.
-- [ ] The app still starts and serves the sample-data page with no database and no ODBC driver.
-- [ ] `flask connect-repo` connects a repository to a project, and refuses bad input with a clear message.
-- [ ] A signed request sent to the local server (`flask run`) is stored, and sending it again returns `duplicate`.
-- [ ] The docs from slice 6 are updated.
+- [x] A correctly signed delivery of each supported event, from a connected repository, stores exactly one plain-English activity event.
+- [x] A missing or wrong signature gets 401, and nothing is parsed or stored.
+- [x] A redelivery gets 200 and stores nothing new.
+- [x] Every test in "Tests" exists and passes, and `pytest` still passes without Docker. (2026-12-06: 221 passed with SQL Server; with `DATABASE_URL` blank, 180 passed and 41 skipped.)
+- [x] The app still starts and serves the sample-data page with no database and no ODBC driver.
+- [x] `flask connect-repo` connects a repository to a project, and refuses bad input with a clear message.
+- [x] A signed request sent to the local server (`flask run`) is stored, and sending it again returns `duplicate`. (2026-12-06, on port 5055 with a throwaway secret; a wrong signature got 401. The test repository and its deliveries were then removed from the dev database.)
+- [x] The docs from slice 6 are updated.
 
 ## Where to find things
 
