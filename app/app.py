@@ -7,7 +7,8 @@ from flask import Flask, Response
 # database.get_engine() loads, on first use. So the status page still starts
 # on machines without a database or the ODBC driver (see CLAUDE.md).
 import database
-from seed import seed_demo_project
+from repositories import ConnectRepositoryError, check_display_name, check_full_name, connect_repository
+from seed import DEMO_PROJECT_SLUG, seed_demo_project
 from webhooks import webhooks
 
 # The frontend is plain static files in web/ (no build step). Serving them from
@@ -45,3 +46,45 @@ def seed_demo_command() -> None:
         click.echo("Added the Acme Bakery demo project.")
     else:
         click.echo("The Acme Bakery demo project already exists; nothing changed.")
+
+
+@app.cli.command("connect-repo")
+@click.argument("full_name", metavar="OWNER/NAME")
+@click.option(
+    "--github-id",
+    type=click.IntRange(min=1),
+    required=True,
+    help="The repository's numeric ID: the id field at https://api.github.com/repos/OWNER/NAME.",
+)
+@click.option("--display-name", required=True, help='The name the client sees, for example "Website".')
+@click.option(
+    "--project", "project_slug", default=DEMO_PROJECT_SLUG, show_default=True, help="The project's slug."
+)
+def connect_repo_command(full_name: str, github_id: int, display_name: str, project_slug: str) -> None:
+    """Connect a GitHub repository to a project, so its webhook deliveries are stored."""
+    try:
+        # Checked first, so a typo is reported without needing the database.
+        check_full_name(full_name)
+        check_display_name(display_name)
+        session = database.get_session()
+    except (ConnectRepositoryError, database.DatabaseConfigError) as error:
+        raise click.ClickException(str(error)) from error
+
+    with session:
+        try:
+            repository = connect_repository(
+                session,
+                full_name=full_name,
+                github_id=github_id,
+                display_name=display_name,
+                project_slug=project_slug,
+            )
+        except ConnectRepositoryError as error:
+            raise click.ClickException(str(error)) from error
+        message = (
+            f'Connected {repository.full_name} (GitHub ID {repository.github_id}) to "{project_slug}", '
+            f'shown as "{repository.display_name}".'
+        )
+        session.commit()
+
+    click.echo(message)
