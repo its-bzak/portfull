@@ -18,7 +18,8 @@ Current development context for Portfull. Verify against the codebase and Git st
   - `main`, and `feature/status-page-api`, which was created from `744ff92`.
   - The merged feature branches were deleted on 2026-12-06.
   - `gh` isn't installed, so PRs are opened from a prefilled compare link.
-- **Current feature: the status page API, implemented on `feature/status-page-api` (2026-12-06).** All six slices are committed (`af2dea3`…), with no push and no PR yet: they're waiting for the user's review. See "Status page API" below and `agent_plan.md`.
+- **Status page API: done on `feature/status-page-api`, pushed to origin on 2026-12-06.** The PR into `main` isn't opened yet. Compare link: https://github.com/its-bzak/portfull/pull/new/feature/status-page-api. See "Status page API" below.
+- **Current feature: hosting on Azure, planned in `agent_plan.md` on `feature/azure-hosting`** (branched from `a50d0d1`). The user confirmed all seven decisions on 2026-12-06, with East US 2 as the region: GHCR, two SQL logins, migrations from the dev machine, a firewall limited to outbound IPs, manual SHA-tagged deploys and the unique hostname. The container slice needs no Azure account. The Azure slices wait for the user's account, MFA, Azure CLI login and GHCR token.
 - **Hosting is decided (2026-12-06): option A.** That's Azure App Service, B1 Linux running a container, plus Azure SQL Database Basic. It's the next feature after the API, with the first ADR. See "Hosting options".
 - **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: both end-to-end checks removed their test rows.
 - **Tests:** 252 passed with SQL Server running. With `DATABASE_URL` blank, 198 pass and 54 are skipped.
@@ -153,7 +154,7 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Next steps (agreed priority, 2026-12-06)
 
-1. **Status page API:** implemented, waiting for the user's review, then push and a PR into `main`.
+1. **Status page API:** pushed; the user opens and merges the PR into `main`.
 2. **Hosting (option A, all Azure):**
    - Write a Dockerfile.
    - Provision App Service B1 and Azure SQL Basic, run `alembic upgrade head` there, and deploy.
