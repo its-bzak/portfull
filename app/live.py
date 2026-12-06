@@ -60,7 +60,9 @@ def publish_delivery(session: Session, result: DeliveryResult) -> None:
     if result.status != "stored" or result.repository_id is None:
         return
     try:
-        slug, update = status_page.load_live_update(session, result.repository_id, result.stored)
+        slug, update = status_page.load_live_update(
+            session, result.repository_id, result.stored, notes_changed=result.notes_changed
+        )
         # socketio.emit, not flask_socketio.emit: this runs in an HTTP
         # request, outside any Socket.IO event.
         socketio.emit(UPDATE_EVENT, update, to=room_for(slug))

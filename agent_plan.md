@@ -1,157 +1,161 @@
 # Agent Plan
 
-The goal, scope and definition of done for the feature in progress. This file is rewritten at the start of each feature; history lives in Git and `session_memory.md`.
+The goal, scope and definition of done for the work in progress. This file is rewritten at the start of each feature; history lives in Git and `session_memory.md`.
 
-**Feature:** The Playground: open an issue on GitHub, watch it appear live
-**Branch:** `feature/playground`, created from `main` at `2f15ac5` (after the live feed PR, #9)
-**Status:** Done: all 7 slices. The Playground is live on Azure and measured (see [Deployment and results](#deployment-and-results-2026-12-06)). The branch waits to be pushed and opened as a PR.
+**Feature:** Finishing the MVP: the next three tasks
+**Branch:** each task gets its own branch from `main` (at `6838182`, after the Playground PR, #10). Task 1 is on `feature/client-updates`.
+**Status:** Task 1 built and verified locally on 2026-12-06 (slices 0–6); slice 7, the deploy, waits for the user's go-ahead. Its plan below was approved by the user on 2026-12-06. When a task starts, its detailed plan (slices, tests, gotchas) is written under it and approved by the user first.
 **Last updated:** 2026-12-06
 
 ## Goal
 
-A public repository, `its-bzak/portfull-playground`, where anyone with a GitHub account opens an issue and watches it appear on a Portfull status page, `/projects/playground`, within a second or two. It shows the real pipeline (GitHub webhook → Flask → SQL Server → Socket.IO → browser) with nothing staged. It's built for recruiters and interviewers.
+Tick the MVP roadmap's last items by the MVP target, December 10, 2026:
+- **Task 1:** "Add plain-English progress and manually maintained next steps".
+- **Task 2:** "Backfill repository history through the GitHub REST API".
+- **Task 3:**
+  - "Configure demo using real repositories and register their webhooks";
+  - "Deploy publicly accessible demo";
+  - "Add README screenshot, demo link, and project motivation".
 
-The live feed built everything the Playground needs to receive and show events. This feature adds:
-- the project and its repository;
-- a "Try it live" link;
-- a 24-hour window;
-- ways to remove unwanted content;
-- the GitHub side.
+**Order: 1, 2, 3.** The backfill must also load what task 1 reads from GitHub, and the demo repositories need both.
 
-**Performance numbers.** The live feed measured latency with signed test deliveries. This feature measures it with real GitHub deliveries, so it includes GitHub's own delay.
+**Time:** about 4½ days of work, with 4 days left. Task 1's "If time runs short" says what to defer first.
 
-## Already in place
+## Task 1: updates from the developer, written on GitHub
 
-- **Live updates:** a room per project slug, the `project-update` payload, reconnect with a resync, and the connection indicator (`app/live.py`, `web/live.js`).
-- **Issues are translated:**
-  - opened: "Added to the list: …";
-  - closed: "Resolved: …".
+**Branch:** `feature/client-updates`. **Size:** about 1½ days.
 
-  A close counts only with reason `completed`, or with no reason (`github_events._translate_issues`).
-- **`flask seed-demo` and `flask connect-repo --project`** are the patterns for creating a project and connecting a repository.
-- **The GitHub CLI** is installed and logged in as `its-bzak`, with the `repo` and `workflow` scopes. It isn't on the PATH of Claude's shells, so call it by its full path.
+**Why:** a client page whose latest note never changes undercuts the product.
+- Today the note and "What's next" come only from the seed, so the page never says anything new from the developer.
+- The checkboxes in "What's next" never tick: `NextStep` has no done state.
 
-## Decisions (approved by the user on 2026-12-06)
+**Approach (chosen by the user on 2026-12-06):** the developer writes messages on GitHub, and the existing signed-webhook pipeline brings them to open pages live. No login is needed: GitHub's signature and the repository's permissions decide who can write.
+- **A message** is a comment starting with `/update` on an issue labelled `client-updates`. The rest of the comment is its text.
+- **The page** gets an "Updates from your developer" section **instead of the note callout and "What's next"**.
+  - It lists the messages newest first: the latest 5, with "Show earlier updates" for the rest.
+  - A new message arrives live, at the top.
+- **Who can write:** only comments whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. Anyone can comment on a public repository.
+- **Separate from activity:** messages are stored in `progress_notes`, never `activity_events`.
 
-1. **A bot closes each new issue** a few seconds after it's opened, with a thank-you comment linking to the page.
-   - A visitor sees two live events, and the repository doesn't fill up with open issues.
-   - The webhook sends **Issues events only**. The bot's workflow runs aren't shown as "checks", because they aren't tests.
-2. **The README links both pages.** `/` stays on Acme Bakery, the client view.
-3. **The GitHub side is scripted with `gh`:**
-   - the repository and its settings;
-   - the webhook. Its secret is piped from `.env.azure` through stdin, never put on disk or a command line, and never printed;
-   - interaction limits.
-4. **A project can be a playground:** a new column, `projects.is_playground`, from an Alembic migration.
-   - It's a property of the project, so it holds locally, on Azure and in tests without configuration.
-   - The column has a server default of false, so the code already running keeps working when the migration runs first.
-5. **The `playground` project is seeded** by `flask seed-playground`, idempotent like `seed-demo`.
-   - It has a note and three next steps that explain how to try it, written for recruiters, and no milestones.
-   - The page hides the Progress block for a playground.
-6. **The API, for a playground:**
-   - activity from the last 24 hours only, still at most 50 items;
-   - a `playground` object with `repositoryUrl` and `newIssueUrl`, which links to the repository's `say-hello.md` issue template.
+**User decisions (2026-12-06):**
+- Progress (the milestones) stays as it is, seeded. **GitHub milestones and their dates are out of task 1** (see "After these").
+- The author shown is the commenter's **GitHub username**: webhooks carry the login, not the person's name.
+- **Edits and deletions follow GitHub, live.** An edit that removes the `/update` prefix also removes the message.
 
-   Every other project gets `playground: null`. This is the one deliberate exception to "no repository names leave the server".
-7. **"Try it live"** is a callout in static markup on the page. Only the link's `href` comes from the API, and only an `https://github.com/` URL is used.
-8. **A page left open keeps at most 50 activity items,** like the API returns, whatever the project.
-9. **Moderation commands:** `flask list-activity` and `flask remove-activity`, in a new `app/moderation.py`.
-   - `list-activity` replaces control characters in titles before printing, so a title can't send escape sequences to the terminal.
-   - A removal reaches open pages only when they reload or reconnect. The command runs in another process, and there's no message queue.
-10. **Interaction limits** are "existing users" for six months, the longest GitHub allows. They must be renewed by about 2027-06-06.
+**Claude's calls, approved with the plan:**
+- **The label is `client-updates`,** not `client-plan`: the issue no longer holds a plan.
+- **Comments on pull requests are ignored.**
+- **No Markdown:** a message is shown as plain text with its line breaks kept. Rendering Markdown would need `innerHTML`.
+- **The updates issue stays out of Recent activity:** an `issues` event for an issue that already carries the label isn't added. Create the issue with its label from the start (`gh issue create --label client-updates`).
+- **Playground:** its page hides the Updates section, as it hides Progress. Its seeded note's useful sentence ("Only the last 24 hours are shown") moves into the fixed "Try it live" text.
+- **`next_steps`:** the table and `NextStep` model stay this time; only the API and the page stop using them. Dropping the table while the old revision still reads it would break the demo between the migration and the deploy. A later migration can drop it once the new code is live.
 
-## Slices (one commit each)
+**Design:**
+- **Data:** `progress_notes.github_comment_id` (`BIGINT`, nullable), with a **filtered unique index** `WHERE github_comment_id IS NOT NULL`.
+  - A plain UNIQUE constraint won't do: SQL Server allows only one NULL in it, and seeded notes have none.
+  - Nullable, so no server default is needed, and the old revision keeps working.
+- **`github_events.py`** (stays pure): `_translate_issue_comment` returns a `DeveloperNote` (`comment_id`, `body`, `author`, `created_at`) to write, or a comment ID to remove.
+  - `deleted` removes, with no label or author check; nothing happens if no message has that ID.
+  - `created` and `edited` count only on a labelled issue that isn't a pull request, from an allowed author, with a body that starts with `/update` (any case, after leading whitespace) followed by whitespace or the end. The text is the rest, with `\r\n` turned into `\n` and the ends trimmed; an empty text doesn't count.
+  - A comment that doesn't count: `created` is ignored, and `edited` removes the message, in case the prefix was taken out.
+  - `author` is `comment.user.login`, and `created_at` is `comment.created_at`.
+- **`deliveries.py`:** upserts the note by `github_comment_id` (a savepoint, with the expected unique-index violation falling back to an update, as for `source_key`), or deletes it within the repository's project. `DeliveryResult.notes_changed` says whether the page needs the notes again.
+- **API and live updates:** `notes` (the newest 20, newest first, `{id, body, author, createdAt}`) replaces `latestNote`, and `nextSteps` goes. `load_live_update()` adds the whole `notes` list when they changed, so edits and deletions need no merging on the page.
+- **The page:** `renderNotes()` replaces `renderLatestNote()` and `renderNextSteps()`. Notes after the 5th are hidden until "Show earlier updates" is pressed; the expanded state survives a live redraw. `demo-data.js` and the seed follow.
+- **The webhook:** client repositories also send `issue_comment` events. The Playground keeps Issues only.
 
-1. **This plan.**
-2. **Playground projects:** the model, the migration, `seed_playground_project()`, `flask seed-playground`, and tests.
-3. **The API:** the 24-hour window and the `playground` field in `status_page.py`, and tests.
-4. **The page:** "Try it live", the Progress block hidden for a playground, and trimming the feed to 50; checked in headless Chrome.
-5. **Moderation:** `moderation.py`, `list-activity`, `remove-activity`, and tests.
-6. **Deploy and measure:**
-   - the Playground repository: its README, the issue template and the bot workflow;
-   - the migration on Azure, the SHA-tagged image, the seed and `connect-repo`;
-   - the webhook and the interaction limits;
-   - verification, latency with real issues, and the results recorded here.
-7. **Docs:** README, a new `docs/playground.md`, CLAUDE.md, `docs/setup.md`, `docs/deploy.md`, `repository.md` and `session_memory.md`.
+**Slices, one commit each, no push until asked:**
+0. `docs: plan client updates` (this plan), and the `/init` edits to CLAUDE.md as their own commit.
+1. `feat: store GitHub comment IDs on progress notes`: the model and the migration.
+2. `feat: translate /update comments into developer messages`: `github_events.py`, the `issue_comment` payload fixtures and their tests.
+3. `feat: store, edit and remove developer messages`: `deliveries.py`, and the delivery and webhook tests.
+4. `feat: send developer messages in the API and live updates`: `status_page.py`, `live.py`, `demo-data.js`'s shape, and their tests.
+5. `feat: show updates from the developer on the status page`: `web/` and the seed.
+6. `docs: document client updates`: README, `docs/setup.md`, `docs/playground.md`, CLAUDE.md, `session_memory.md`.
+7. **Deploy, after the user confirms:** the hosted migration first, then the image; the results recorded here.
 
-## Done when
+**Known limits:**
+- A late `created` delivery can overwrite a newer edit, like an out-of-order CI delivery.
+- Comments posted before the issue got its label aren't loaded; the backfill (task 2) can fetch them.
+- Taking the label off the issue leaves its messages up.
 
-- [x] An issue opened on `its-bzak/portfull-playground` appears on `/projects/playground` without a reload, and the bot's close appears as "Resolved".
-- [x] The Playground page shows "Try it live" with a link to the new-issue form, and hides the Progress block. Other projects show neither change.
-- [x] The Playground shows only the last 24 hours of activity; other projects show their whole history (up to 50 items).
-- [x] A page left open never shows more than 50 activity items.
-- [x] `list-activity` prints titles safely, and `remove-activity` removes the given items.
-- [x] The webhook sends only Issues events, interaction limits are on, and the webhook secret never appears in output or files.
-- [x] Latency from creating a real issue to it appearing on the page, p50 and p95, is recorded.
-- [x] `pytest` passes, with and without the local database.
-- [x] The docs from slice 7 are written.
+**Done when:**
+- [x] Posting, editing and deleting an `/update` comment each show on an open page without a reload. Verified locally with signed deliveries in headless Chrome; a real comment on GitHub is checked in task 3.
+- [x] The page lists the developer's updates, newest first, with "Show earlier updates" after the 5th.
+- [x] A comment from someone without write access, or on an unlabelled issue, changes nothing.
+- [x] Each `issue_comment` action is tested: a valid delivery, an ignored one, and a redelivery (CLAUDE.md §8).
+- [x] The README item is ticked, and the docs are updated.
+- [ ] Deployed: the hosted migration `17d92bf0a6bf`, then the image (slice 7).
 
-## Deployment and results (2026-12-06)
+## Task 2: the backfill
 
-**The Playground repository:** [`its-bzak/portfull-playground`](https://github.com/its-bzak/portfull-playground), GitHub ID 1486242118. Its local clone is `../portfull-playground`, beside this repository.
-- Public, with the wiki, projects and discussions off.
-- Blank issues are off: the web form offers only the `say-hello.md` template, whose title starts "Hello from ".
-- **The bot** (`.github/workflows/close-issue.yml`) closes each new issue as `completed` with a thank-you comment, about 20 s after it opens: the runner's start, then a 10-second pause. GitHub accepted the workflow and the template on the first push.
+**Branch:** `feature/backfill`. **Size:** about 1–2 days.
 
-**Azure:**
-- The migration `6aabfde81023` ran before the deploy; `alembic check` was clean afterwards.
-- Image `e28f645`, revision `portfull--0000002`: healthy, with the old revision stopped.
-- `seed-playground`, then `connect-repo its-bzak/portfull-playground --github-id 1486242118 --display-name "Playground" --project playground`.
-- The temporary firewall rule was removed afterwards; only `AllowAllWindowsAzureIps` is left.
+**Why:** webhooks only report new events, so a newly connected repository's page starts empty.
 
-**The webhook:** ID 721577616, Issues events only, JSON. Its ping got 200, so the hosted app verified the secret.
+**Approach:**
+- **A new command, `flask backfill OWNER/NAME`,** plus a `--backfill` option on `connect-repo`.
+- **It reads the GitHub REST API with `GITHUB_TOKEN`:** a fine-grained, read-only token for public repositories. It's kept in `.env` and `.env.azure`, never in the image.
+- **HTTP through Python's `urllib`,** as elsewhere: no new dependency. It respects the rate-limit headers.
+- **What it loads:**
+  - the newest issues and pull requests: opened, merged, closed;
+  - the latest CI result, for `checks_state`;
+  - task 1's `/update` comments on `client-updates` issues.
 
-**Interaction limits:** "existing users" (no accounts younger than 24 hours), until **2027-06-06 20:31 UTC**.
+  Enough to fill the page's 50 items.
+- **Same keys as the webhooks:** `issue:<n>:opened`, `issue:<n>:closed:<closed_at>`, `pull_request:<n>:merged`, `push:<ref>:<after>`. The unique (`repository_id`, `source_key`) constraint then makes a backfill safe to run again, and it never duplicates a webhook's event.
+- **It doesn't publish to open pages.** It runs in its own process, like `remove-activity`, so pages see it when they reload.
 
-**Checked:**
-- Every delivery got 200: ping, opened, closed, and two that Portfull ignores.
-  - **GitHub sends an extra `issues` delivery with the action `status_changed`** alongside each open and close. Portfull ignores it, like any action it doesn't translate.
-  - Deleting an issue sends `deleted`, also ignored.
-- The hosted page, in headless Chrome:
-  - **Playground:** "Live" within 355 ms, the callout with the right link, no Progress block, and no overflow at 390 or 1280 px.
-  - **Acme Bakery:** unchanged.
-  - No console messages.
+**To decide when it starts:**
+- **Pushes:** the REST API keeps no push history.
+  - The repository Events API has PushEvents for the last 90 days, up to 300 events. Their `ref` and `head` would reproduce the webhook's push keys; check what its payload still includes.
+  - Otherwise, leave pushes out of the backfill.
+- **How far back:** the 50 newest items, or a number of days.
 
-**Latency with real GitHub issues.** 10 issues were opened with `gh issue create`, 20 s apart, with the page open. Times run from `gh` returning (the issue exists) to the item in the page's DOM, on one clock:
+**Done when:**
+- [ ] Backfilling a repository fills its page. Running it again adds nothing, and a webhook for an event already backfilled adds nothing.
+- [ ] The tests use recorded REST responses in `app/tests/payloads/`, never the network.
+- [ ] `GITHUB_TOKEN` is never printed, and its setup is documented. It's already in `.env.example` and the README's table.
+- [ ] The README item is ticked.
 
-| | p50 | p95 | Range |
-|---|---|---|---|
-| "Added to the list: …" | 1.64 s | 2.07 s | 1.18–2.07 s |
-| "Resolved: …" (the bot) | 18.6 s | 22.6 s | 17.3–22.6 s |
+## Task 3: real repositories behind Acme Bakery
 
-- **Almost all of the 1.6 s is GitHub's,** between the issue existing and the webhook being sent.
-  - The server's log puts its own work at p50 33 ms for both opened and closed (11 each, at most 54 ms).
-  - The live feed measured POST-to-DOM at p50 89 ms.
-  - The page showed each item within ±15 ms of GitHub's `delivered_at`, once this machine's clock offset was taken out. The offset was 1.06 s fast, measured with `w32tm`; Windows wasn't syncing the clock.
-- **"Within a second or two"** on the page and in the Playground's README holds.
+**Branch:** `feature/demo-repositories`; mostly GitHub-side work, so the branch holds docs. **Size:** about half a day of setup, plus a few days of real activity.
 
-**Cleaned up:**
-- **The test items:** `list-activity` and `remove-activity` on Azure removed the 22 test items, from 11 issues. Before that, a list with an unknown ID was refused, and nothing was removed.
-- **The issues:** the 11 were deleted with `gh issue delete`.
-- **Secrets:** none in the Container Apps log, the Azure CLI's files or the scratchpad outputs.
+**Approach (chosen by the user on 2026-12-06):** new public repositories for the fictional bakery, not existing projects.
+- For example `its-bzak/acme-bakery-website` ("Website") and `its-bzak/acme-bakery-orders` ("Online ordering").
+- Each has a small real codebase and a CI workflow, so checks show.
+- Real activity in the days before the MVP target: commits, pull requests, issues, and a `client-updates` issue with `/update` comments (task 1).
 
-**`pytest`:** 335 passed with SQL Server. With `DATABASE_URL` blank, 257 passed and 78 were skipped.
+**Steps:**
+1. Create the repositories with `gh`, as for the Playground.
+2. On Azure, `connect-repo` each to `acme-bakery`, then backfill it (task 2).
+3. Register each webhook with the events tasks 1 and 2 need. Pipe the secret through stdin, as in `docs/playground.md`.
+4. Replace Acme Bakery's seeded note with `/update` messages from GitHub, and set its milestones to match the bakery's stages.
+5. README:
+   - a screenshot of the Acme Bakery page;
+   - the three items ticked;
+   - a new demo note at the top, replacing "Its activity feed fills up once…".
 
-## Out of scope
+**Done when:**
+- [ ] Acme Bakery's page shows real activity, checks and developer updates from its repositories, live.
+- [ ] Every webhook delivery gets 200, and no secret appears in outputs or logs.
+- [ ] The three README items are ticked, with the screenshot.
+- [ ] Costs are unchanged: GitHub and Actions are free for public repositories.
 
-- **Visitors without a GitHub account** can't trigger an event. The page says a GitHub account is needed.
-- **Removals reaching open pages live:** that needs a message queue or an authenticated admin endpoint.
-- **Automatic content filtering.**
-- **Pruning old Playground rows from the database:** they're small, and only 24 hours are shown.
-- **The GitHub App connect flow:** a V1 possibility, not decided.
-- **Real repositories behind Acme Bakery:** the next roadmap item.
+## After these
 
-## Gotchas
+Candidates once the MVP is done, in the order recommended on 2026-12-06:
+1. **GitHub Actions CI** running `pytest` on each PR, with SQL Server as a service container. It's a V1 item, and free on a public repository.
+2. **Preview links:** a successful `deployment_status` becomes "A new version is ready to look at".
+3. **Releases:** a published `release` becomes "Version 1.2 is live".
+4. **Milestones from GitHub, then a drawn project timeline:** stages from the repository's GitHub milestones, with their due and closed dates (dropped from task 1 on 2026-12-06), then shown on a horizontal timeline with today's position.
+5. **Smaller improvements:**
+   - a curated feed: hide bots and chores, and group a day's pushes;
+   - relative times that refresh on an open page.
+6. **V1:** email digests, client replies and feedback, AI summaries, the reconciliation job. Replies need client sign-in.
 
-- **The bot must close with `--reason completed`.** Otherwise the close isn't shown.
-- **No issue text may reach the bot's shell:** only the issue number, through `env:`. That prevents script injection from a title.
-- **Downgrading the migration:** SQL Server won't drop a column that has a default constraint, so the downgrade uses `mssql_drop_default=True`.
-- **The page URL is written in the bot's comment and the Playground README.** Update both if the Azure domain changes.
-- **Issue titles are public, untrusted text.** The page writes them with `textContent`; the terminal gets them only through `list-activity`'s sanitizing.
+## Ongoing
 
-## References
-
-- [GitHub: interaction limits for a repository](https://docs.github.com/en/rest/interactions/repos)
-- [GitHub: repository webhooks](https://docs.github.com/en/rest/repos/webhooks)
-- [GitHub: issue templates](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/configuring-issue-templates-for-your-repository)
-- [GitHub Actions: security hardening, script injection](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)
-- [`gh issue close`](https://cli.github.com/manual/gh_issue_close)
+- **Interaction limits:** renew the Playground's before **2027-06-06 20:31 UTC** (`docs/playground.md`).
+- **Azure trial:** upgrade it to pay-as-you-go around **2027-01-05**, or the demo goes offline.

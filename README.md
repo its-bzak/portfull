@@ -36,7 +36,7 @@ The MVP focuses on one thing: turning real GitHub activity into a live, client-f
 - **Microsoft SQL Server.** Store repositories, events, and project progress in SQL Server, with SQLAlchemy models and Alembic migrations.
 - **Live activity feed.** Use Socket.IO to push new activity to the browser the moment a webhook arrives, without a page refresh.
 - **Client-facing status pages.** Give each project a simple page showing its current progress, last update, and what's coming next.
-- **Plain-English progress.** Translate technical development activity into information clients can actually understand. Progress notes and next steps are entered manually in the MVP.
+- **Plain-English progress.** Translate technical development activity into information clients can actually understand. The developer writes updates for the client as `/update` comments on a GitHub issue, and they appear on the client's page live.
 - **Public demo.** Provide an immediately accessible example project backed by 2–3 real GitHub repositories, and a Playground where visitors open an issue and watch it appear live. No login required to explore the demo.
 
 <badge color="success">MVP target: December 10</badge>
@@ -72,7 +72,7 @@ GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfil
                           │
                           ├── Repository events
                           ├── Project progress
-                          └── Next steps
+                          └── Developer updates
                           │
                           V
                       Socket.IO
@@ -84,13 +84,13 @@ GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfil
 1. When a repository is connected, Portfull backfills its recent commits, pull requests, and issues through the GitHub REST API.
 2. From then on, GitHub sends a webhook for each new event.
 3. Flask verifies the webhook's signature, ignores duplicate deliveries, and stores the event in SQL Server.
-4. A client's status page (`/projects/<slug>`) loads the project's current state from `GET /api/projects/<slug>`: its progress, next steps, the result of each repository's automated checks, and the 50 newest events, already written in plain English.
-5. Each open status page joins its project's room over Socket.IO. Once a delivery is stored, its new event, and any change to a repository's checks, is pushed to every page in that room, with no reload. A page that loses its connection reconnects and reloads the project, so it misses nothing.
+4. A client's status page (`/projects/<slug>`) loads the project's current state from `GET /api/projects/<slug>`: its progress, the developer's 20 newest updates, the result of each repository's automated checks, and the 50 newest events, already written in plain English.
+5. Each open status page joins its project's room over Socket.IO. Once a delivery is stored, its new event, any change to a repository's checks, and any change to the developer's updates are pushed to every page in that room, with no reload. A page that loses its connection reconnects and reloads the project, so it misses nothing.
 
    On the hosted demo, an event appears on an open page about 90 ms after its webhook is sent: the median of 30 test deliveries, of which about 34 ms is the server's work.
 
    With real GitHub issues on the Playground, an item appears about 1.6 s after the issue is created: the median of 10, with a 95th percentile of 2.1 s. Nearly all of that is GitHub's own delay before it sends the webhook.
-6. Project progress and next steps are maintained separately, entered manually in the MVP.
+6. The developer's updates for the client are comments on a GitHub issue labelled `client-updates` that start with `/update`. They arrive through the same signed webhooks and are stored apart from repository events. Only someone who can write to the repository can post one, and the page follows the comment: an edit changes the message, and a deletion removes it. Project progress (the milestones) is entered manually in the MVP.
 
 ### V1 architecture
 
@@ -150,7 +150,7 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 | Hosting | Azure Container Apps, one always-on replica, plus Azure SQL Database Basic | The same Docker image as locally, with the ODBC driver; HTTPS and WebSockets included; no cold start to miss a webhook; about $10 a month ([ADR 0001](docs/decisions/0001-host-on-azure-container-apps.md)) |
 | Database access in production | The app's login can read and write rows only; migrations run separately with the admin login | A compromised app can't change or drop the schema |
 | Authentication | Public demo without login | Interviewers and visitors can explore immediately |
-| Project progress | Manually maintained notes | Separates client-facing communication from raw technical activity |
+| Updates for the client | `/update` comments on a GitHub issue labelled `client-updates`, stored apart from activity | The developer writes where they already work, the signed webhooks bring each message to the page live, and no login is needed: only comments by people who can write to the repository count |
 | Summaries | Manual for now, AI later | The client view works without AI; generated summaries are an enhancement, not a dependency |
 | Demo data | Real repositories behind Acme Bakery | Ensures the demo is populated with realistic activity |
 | Live demo for visitors | The Playground: issues opened on a public repository appear on their own status page, and a bot closes each one about 20 seconds later. The page shows only the last 24 hours | A visitor triggers a real webhook and watches the whole pipeline, with nothing staged. The bot's close adds a second live event and keeps the issue list empty |
@@ -198,7 +198,7 @@ The initial goal is to demonstrate the client experience, not build an account-m
 
 **Why no AI summaries in the MVP?**
 
-Plain-English progress is the point of the client view, but it doesn't depend on AI. Manually written notes prove the experience first; generated summaries can be added once there's real activity data to evaluate them against.
+Plain-English progress is the point of the client view, but it doesn't depend on AI. Updates the developer writes prove the experience first; generated summaries can be added once there's real activity data to evaluate them against.
 
 ---
 
@@ -217,7 +217,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 - [x] Implement live activity feed with Socket.IO
 - [x] Open a Playground where anyone can trigger a live event
 - [x] Build client-facing project status page
-- [ ] Add plain-English progress and manually maintained next steps
+- [x] Add plain-English progress and developer updates written on GitHub
 - [x] Write pytest tests for webhook handling
 - [ ] Configure demo using real repositories and register their webhooks
 - [ ] Deploy publicly accessible demo

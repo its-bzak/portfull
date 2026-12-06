@@ -84,7 +84,7 @@ def test_only_stored_deliveries_are_published(
 ) -> None:
     viewer = connect({"project": "acme-bakery"})
 
-    def must_not_load(*args: Any) -> None:
+    def must_not_load(*args: Any, **kwargs: Any) -> None:
         pytest.fail("a delivery that wasn't stored loaded an update")
 
     monkeypatch.setattr(status_page, "load_live_update", must_not_load)
@@ -99,7 +99,7 @@ def test_a_failure_to_publish_is_logged_and_never_raised(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The delivery is already committed: the webhook must still get its 200.
-    def fail(*args: Any) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("the database went away")
 
     monkeypatch.setattr(status_page, "load_live_update", fail)
@@ -202,6 +202,59 @@ def test_ignored_deliveries_send_nothing(
         payload["repository"]["id"] = REPOSITORY_ID + 1  # not connected to any project
 
     response = post_delivery(client, encode(payload), event=event)
+
+    assert response.json["status"] == "ignored"
+    assert updates(viewer) == []
+
+
+@pytest.mark.database
+def test_the_developers_messages_reach_open_pages_as_they_change(
+    client: FlaskClient, connect: Connect, project_slug: str, load_payload: LoadPayload
+) -> None:
+    viewer = connect({"project": project_slug})
+
+    post_delivery(client, encode(load_payload("issue_comment_created")), event="issue_comment")
+
+    [update] = updates(viewer)
+    assert update["activity"] == []
+    [note] = update["notes"]
+    assert note["author"] == "octocat"
+    assert note["body"].endswith("so customers can pay when they order.")
+    # The same notes the API serves, so a live page and a reloaded one agree.
+    assert update["notes"] == client.get(f"/api/projects/{project_slug}").json["notes"]
+
+    post_delivery(client, encode(load_payload("issue_comment_edited")), event="issue_comment")
+
+    [update] = updates(viewer)
+    [note] = update["notes"]
+    assert note["body"].endswith("so customers can pay online.")
+
+    post_delivery(client, encode(load_payload("issue_comment_deleted")), event="issue_comment")
+
+    assert updates(viewer) == [{"activity": [], "repositories": [{"displayName": "Website", "checks": None}], "notes": []}]
+
+
+@pytest.mark.database
+def test_a_comment_that_changes_no_note_sends_no_notes(
+    client: FlaskClient, connect: Connect, project_slug: str, load_payload: LoadPayload
+) -> None:
+    # Deleting a comment that was never a message: the page keeps what it shows.
+    viewer = connect({"project": project_slug})
+
+    post_delivery(client, encode(load_payload("issue_comment_deleted")), event="issue_comment")
+
+    assert updates(viewer) == [{"activity": [], "repositories": [{"displayName": "Website", "checks": None}]}]
+
+
+@pytest.mark.database
+def test_a_comment_by_someone_without_write_access_sends_nothing(
+    client: FlaskClient, connect: Connect, project_slug: str, load_payload: LoadPayload
+) -> None:
+    viewer = connect({"project": project_slug})
+    payload = load_payload("issue_comment_created")
+    payload["comment"]["author_association"] = "NONE"
+
+    response = post_delivery(client, encode(payload), event="issue_comment")
 
     assert response.json["status"] == "ignored"
     assert updates(viewer) == []

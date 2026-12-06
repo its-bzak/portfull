@@ -1,0 +1,78 @@
+{
+  "action": "edited",
+  "issue": {
+    "url": "https://api.github.com/repos/octo-org/website/issues/3",
+    "id": 9000000000301,
+    "node_id": "I_kwDOTEST0301",
+    "html_url": "https://github.com/octo-org/website/issues/3",
+    "number": 3,
+    "title": "Updates for Acme Bakery",
+    "user": {
+      "login": "octocat",
+      "id": 9000000000002,
+      "type": "User"
+    },
+    "labels": [
+      {
+        "id": 9000000000401,
+        "node_id": "LA_kwDOTEST0401",
+        "name": "client-updates",
+        "color": "0969da",
+        "default": false,
+        "description": "Comments starting with /update appear on the client's status page"
+      }
+    ],
+    "state": "open",
+    "locked": false,
+    "assignee": null,
+    "assignees": [],
+    "comments": 1,
+    "created_at": "2026-11-20T10:05:00Z",
+    "updated_at": "2026-12-05T14:30:00Z",
+    "closed_at": null,
+    "body": "Updates for the client. Comments starting with /update appear on the status page."
+  },
+  "comment": {
+    "url": "https://api.github.com/repos/octo-org/website/issues/comments/9000000000501",
+    "html_url": "https://github.com/octo-org/website/issues/3#issuecomment-9000000000501",
+    "issue_url": "https://api.github.com/repos/octo-org/website/issues/3",
+    "id": 9000000000501,
+    "node_id": "IC_kwDOTEST0501",
+    "user": {
+      "login": "octocat",
+      "id": 9000000000002,
+      "type": "User"
+    },
+    "created_at": "2026-12-05T14:30:00Z",
+    "updated_at": "2026-12-05T14:45:00Z",
+    "author_association": "MEMBER",
+    "body": "/update\r\nThe online ordering form is ready for review.\r\nNext we connect card payments, so customers can pay online."
+  },
+  "repository": {
+    "id": 9000000000101,
+    "node_id": "R_kgDOTEST0101",
+    "name": "website",
+    "full_name": "octo-org/website",
+    "private": false,
+    "owner": {
+      "login": "octo-org",
+      "id": 9000000000001,
+      "type": "Organization"
+    },
+    "html_url": "https://github.com/octo-org/website",
+    "created_at": "2026-11-20T10:00:00Z",
+    "updated_at": "2026-12-05T13:00:00Z",
+    "pushed_at": "2026-12-05T12:40:00Z",
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "octocat",
+    "id": 9000000000002,
+    "type": "User"
+  },
+  "changes": {
+    "body": {
+      "from": "/update\r\nThe online ordering form is ready for review.\r\nNext we connect card payments, so customers can pay when they order."
+    }
+  }
+}

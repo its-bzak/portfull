@@ -17,10 +17,12 @@ from sqlalchemy.orm import Session
 import models
 from status_page import (
     ACTIVITY_LIMIT,
+    NOTE_LIMIT,
     PLAYGROUND_ISSUE_TEMPLATE,
     load_live_update,
     load_status_page,
     serialize_activity,
+    serialize_note,
     serialize_playground,
     serialize_repository,
     serialize_status_page,
@@ -35,7 +37,7 @@ def demo_project_keys() -> dict[str, set[str]]:
     """The keys demoProject uses in web/demo-data.js, which render.js reads.
 
     Returns the top-level keys under "", and the keys of the first object in
-    each list, and of latestNote, under their names.
+    each list under the list's name.
     """
     source = DEMO_DATA_JS.read_text(encoding="utf-8")
     source = re.sub(r"//[^\n]*", "", source)  # comments
@@ -45,20 +47,17 @@ def demo_project_keys() -> dict[str, set[str]]:
     block = match.group(1)
 
     keys = {"": set(re.findall(r"^ {4}(\w+):", block, re.MULTILINE))}
-    for name in ("repositories", "milestones", "nextSteps", "activity"):
+    for name in ("repositories", "milestones", "notes", "activity"):
         array = re.search(rf"^ {{4}}{name}: \[\n(.*?)\n {{4}}\],", block, re.DOTALL | re.MULTILINE)
         assert array, f"{name} not found in demoProject"
-        first_object = re.search(r"\{(.*?)\}", array.group(1))
+        first_object = re.search(r"\{(.*?)\}", array.group(1), re.DOTALL)  # an object may span lines
         assert first_object, f"{name} has no objects"
         keys[name] = set(re.findall(r"(\w+):", first_object.group(1)))
-    note = re.search(r"^ {4}latestNote: \{\n(.*?)\n {4}\},", block, re.DOTALL | re.MULTILINE)
-    assert note, "latestNote not found in demoProject"
-    keys["latestNote"] = set(re.findall(r"^ {8}(\w+):", note.group(1), re.MULTILINE))
     return keys
 
 
 def in_memory_page(
-    *, activity_times: list[datetime] | None = None, note_time: datetime | None = CREATED
+    *, activity_times: list[datetime] | None = None, note_times: list[datetime] | None = None
 ) -> dict[str, Any]:
     """Serialize a small project built in memory; no database involved."""
     project = models.Project(
@@ -80,17 +79,21 @@ def in_memory_page(
         )
         for index, occurred_at in enumerate(activity_times or [])
     ]
-    note = (
-        None
-        if note_time is None
-        else models.ProgressNote(body="Ordering is nearly ready.", author="Jordan", created_at=note_time)
-    )
+    notes = [
+        models.ProgressNote(
+            id=index + 1,
+            body="Ordering is nearly ready.",
+            author="octocat",
+            created_at=created_at,
+            github_comment_id=9_000_000_000_501 + index,
+        )
+        for index, created_at in enumerate([CREATED] if note_times is None else note_times)
+    ]
     return serialize_status_page(
         project,
         repositories=[website],
         milestones=[models.Milestone(position=1, title="Design", state="done")],
-        latest_note=note,
-        next_steps=[models.NextStep(position=1, title="Connect card payments")],
+        notes=notes,
         activity=activity,
     )
 
@@ -149,8 +152,7 @@ def test_page_data_has_every_field_the_page_reads() -> None:
         "updatedAt": "2026-12-05T14:30:00Z",
         "repositories": [{"displayName": "Website", "checks": "passing"}],
         "milestones": [{"title": "Design", "state": "done"}],
-        "latestNote": {"body": "Ordering is nearly ready.", "author": "Jordan", "createdAt": "2026-11-20T10:00:00Z"},
-        "nextSteps": [{"title": "Connect card payments"}],
+        "notes": [{"id": 1, "body": "Ordering is nearly ready.", "author": "octocat", "createdAt": "2026-11-20T10:00:00Z"}],
         "activity": [
             {
                 "id": 1,
@@ -173,43 +175,59 @@ def test_keys_match_the_sample_data_the_page_renders() -> None:
     assert set(page) == expected[""]
     assert set(page["repositories"][0]) == expected["repositories"]
     assert set(page["milestones"][0]) == expected["milestones"]
-    assert set(page["latestNote"]) == expected["latestNote"]
-    assert set(page["nextSteps"][0]) == expected["nextSteps"]
+    assert set(page["notes"][0]) == expected["notes"]
     assert set(page["activity"][0]) == expected["activity"]
 
 
 @pytest.mark.parametrize(
-    ("activity_times", "note_time", "expected"),
+    ("activity_times", "note_times", "expected"),
     [
         pytest.param(
             [datetime(2026, 12, 5, 14, 30, tzinfo=UTC), datetime(2026, 12, 4, 9, 0, tzinfo=UTC)],
-            datetime(2026, 12, 1, 8, 0, tzinfo=UTC),
+            [datetime(2026, 12, 1, 8, 0, tzinfo=UTC)],
             "2026-12-05T14:30:00Z",
             id="newest-activity",
         ),
         pytest.param(
             [datetime(2026, 12, 4, 9, 0, tzinfo=UTC)],
-            datetime(2026, 12, 6, 8, 0, tzinfo=UTC),
+            [datetime(2026, 12, 6, 8, 0, tzinfo=UTC), datetime(2026, 12, 2, 8, 0, tzinfo=UTC)],
             "2026-12-06T08:00:00Z",
             id="newer-note",
         ),
-        pytest.param([], None, "2026-11-20T10:00:00Z", id="nothing-yet-uses-project-creation"),
+        pytest.param([], [], "2026-11-20T10:00:00Z", id="nothing-yet-uses-project-creation"),
     ],
 )
 def test_updated_at_is_the_newest_thing_the_client_sees(
-    activity_times: list[datetime], note_time: datetime | None, expected: str
+    activity_times: list[datetime], note_times: list[datetime], expected: str
 ) -> None:
-    assert in_memory_page(activity_times=activity_times, note_time=note_time)["updatedAt"] == expected
+    assert in_memory_page(activity_times=activity_times, note_times=note_times)["updatedAt"] == expected
 
 
-def test_no_note_yet_is_null() -> None:
-    assert in_memory_page(note_time=None)["latestNote"] is None
+def test_no_notes_yet_is_an_empty_list() -> None:
+    assert in_memory_page(note_times=[])["notes"] == []
+
+
+def test_notes_have_the_updates_list_shape() -> None:
+    note = models.ProgressNote(
+        id=7,
+        body="Card payments work now.\nTry an order!",
+        author="octocat",
+        created_at=datetime(2026, 12, 5, 14, 30, tzinfo=UTC),
+        github_comment_id=9_000_000_000_501,
+    )
+
+    assert serialize_note(note) == {
+        "id": 7,
+        "body": "Card payments work now.\nTry an order!",
+        "author": "octocat",
+        "createdAt": "2026-12-05T14:30:00Z",
+    }
 
 
 def test_internal_fields_never_leave_the_server() -> None:
     text = json.dumps(in_memory_page(activity_times=[datetime(2026, 12, 5, 14, 30, tzinfo=UTC)]))
 
-    for internal in ("9000000000101", "octo-org/website", "push:refs/heads/main", "github", "source"):
+    for internal in ("9000000000101", "9000000000501", "octo-org/website", "push:refs/heads/main", "github", "source"):
         assert internal not in text
 
 
@@ -302,12 +320,8 @@ class TestLoadStatusPage:
                 models.Milestone(position=1, title="Design", state="done"),
             ]
         )
-        project.next_steps.extend(
-            [
-                models.NextStep(position=2, title="Add a photo gallery"),
-                models.NextStep(position=1, title="Connect card payments"),
-            ]
-        )
+        # Still in the database, but the page no longer shows next steps.
+        project.next_steps.append(models.NextStep(position=1, title="Connect card payments"))
         session.flush()
 
         page = load_status_page(session, project.slug)
@@ -319,18 +333,18 @@ class TestLoadStatusPage:
             {"title": "Design", "state": "done"},
             {"title": "Menu pages", "state": "in_progress"},
         ]
-        assert page["nextSteps"] == [{"title": "Connect card payments"}, {"title": "Add a photo gallery"}]
-        assert page["latestNote"] is None
+        assert "nextSteps" not in page
+        assert page["notes"] == []
         assert page["repositories"] == []
         assert page["activity"] == []
 
-    def test_latest_note_is_the_newest(self, session: Session) -> None:
+    def test_notes_are_newest_first(self, session: Session) -> None:
         project = add_project(session)
         project.progress_notes.extend(
             [
-                models.ProgressNote(body="Newest", author="Jordan", created_at=datetime(2026, 12, 5, tzinfo=UTC)),
-                models.ProgressNote(body="Oldest", author="Jordan", created_at=datetime(2026, 12, 1, tzinfo=UTC)),
-                models.ProgressNote(body="Middle", author="Jordan", created_at=datetime(2026, 12, 3, tzinfo=UTC)),
+                models.ProgressNote(body="Newest", author="octocat", created_at=datetime(2026, 12, 5, tzinfo=UTC)),
+                models.ProgressNote(body="Oldest", author="Portfull", created_at=datetime(2026, 12, 1, tzinfo=UTC)),
+                models.ProgressNote(body="Middle", author="octocat", created_at=datetime(2026, 12, 3, tzinfo=UTC)),
             ]
         )
         session.flush()
@@ -338,7 +352,48 @@ class TestLoadStatusPage:
         page = load_status_page(session, project.slug)
 
         assert page is not None
-        assert page["latestNote"] == {"body": "Newest", "author": "Jordan", "createdAt": "2026-12-05T00:00:00Z"}
+        assert [note["body"] for note in page["notes"]] == ["Newest", "Middle", "Oldest"]
+        assert page["notes"][0] == {
+            "id": project.progress_notes[0].id,
+            "body": "Newest",
+            "author": "octocat",
+            "createdAt": "2026-12-05T00:00:00Z",
+        }
+
+    def test_notes_are_cut_to_the_newest(self, session: Session) -> None:
+        project = add_project(session)
+        project.progress_notes.extend(
+            models.ProgressNote(body=f"Note {day}", author="octocat", created_at=DAY_START + timedelta(days=day))
+            for day in range(NOTE_LIMIT + 3)
+        )
+        session.flush()
+
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert len(page["notes"]) == NOTE_LIMIT
+        assert page["notes"][0]["body"] == f"Note {NOTE_LIMIT + 2}"
+
+    def test_notes_written_at_the_same_time_are_newest_stored_first(self, session: Session) -> None:
+        project = add_project(session)
+        for body in ("First", "Second"):
+            project.progress_notes.append(models.ProgressNote(body=body, author="octocat", created_at=DAY_START))
+            session.flush()
+
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert [note["body"] for note in page["notes"]] == ["Second", "First"]
+
+    def test_another_projects_notes_are_left_out(self, session: Session) -> None:
+        project, other = add_project(session), add_project(session)
+        other.progress_notes.append(models.ProgressNote(body="Not ours", author="octocat", created_at=DAY_START))
+        session.flush()
+
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert page["notes"] == []
 
     def test_repositories_are_sorted_with_their_checks(self, session: Session) -> None:
         project = add_project(session)
@@ -505,3 +560,41 @@ class TestLoadLiveUpdate:
     def test_an_unknown_repository_is_an_error(self, session: Session) -> None:
         with pytest.raises(LookupError):
             load_live_update(session, -1, [])
+
+    def test_changed_notes_come_whole_as_the_page_loads_them(self, session: Session) -> None:
+        # The whole list, so an edited or removed note needs no merging on the page.
+        project = add_project(session)
+        website = add_repository(session, project, "Website", next(GITHUB_IDS))
+        project.progress_notes.extend(
+            [
+                models.ProgressNote(body="Older", author="octocat", created_at=DAY_START),
+                models.ProgressNote(body="Newer", author="octocat", created_at=DAY_START + timedelta(days=1)),
+            ]
+        )
+        other = add_project(session)
+        other.progress_notes.append(models.ProgressNote(body="Not ours", author="octocat", created_at=DAY_START))
+        session.flush()
+
+        _, update = load_live_update(session, website.id, [], notes_changed=True)
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert [note["body"] for note in update["notes"]] == ["Newer", "Older"]
+        assert update["notes"] == page["notes"]
+
+    def test_notes_that_did_not_change_are_not_sent(self, session: Session) -> None:
+        project = add_project(session)
+        website = add_repository(session, project, "Website", next(GITHUB_IDS))
+        project.progress_notes.append(models.ProgressNote(body="Unchanged", author="octocat", created_at=DAY_START))
+        session.flush()
+
+        _, update = load_live_update(session, website.id, [])
+
+        assert "notes" not in update
+
+    def test_removing_the_last_note_sends_an_empty_list(self, session: Session) -> None:
+        website = add_repository(session, add_project(session), "Website", next(GITHUB_IDS))
+
+        _, update = load_live_update(session, website.id, [], notes_changed=True)
+
+        assert update["notes"] == []

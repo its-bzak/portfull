@@ -40,17 +40,46 @@ export const demoProject = {
         { title: "Launch", state: "upcoming" },
     ],
 
-    latestNote: {
-        body: "The online ordering form is nearly ready and is being reviewed now. Next we connect card payments, so customers can pay when they order.",
-        author: "Jordan, your developer",
-        createdAt: timeAgo(DAY + 3 * HOUR),
-    },
-
-    nextSteps: [
-        { title: "Connect card payments to the ordering form" },
-        { title: "Fix the sign-in screen in the mobile app" },
-        { title: "Add a photo gallery to the menu pages" },
-        { title: "Review everything together before launch" },
+    // Messages from the developer, newest first. Each is a GitHub comment that
+    // starts with /update; author is the commenter's GitHub username. body is
+    // plain text, and its line breaks are shown.
+    notes: [
+        {
+            id: 6,
+            body: "The online ordering form is nearly ready and is being reviewed now. Next we connect card payments, so customers can pay when they order.",
+            author: "jordan-dev",
+            createdAt: timeAgo(DAY + HOUR),
+        },
+        {
+            id: 5,
+            body: "The menu pages are live! Every dish has its photo and price, and the whole menu works on phones too.",
+            author: "jordan-dev",
+            createdAt: timeAgo(3 * DAY),
+        },
+        {
+            id: 4,
+            body: "A heads-up: the mobile app's sign-in screen has a bug on some Android phones. It doesn't affect the website, and the fix is planned for next week.",
+            author: "jordan-dev",
+            createdAt: timeAgo(6 * DAY),
+        },
+        {
+            id: 3,
+            body: "We've started on online ordering.\nFirst the order form, then the kitchen's view of incoming orders.",
+            author: "jordan-dev",
+            createdAt: timeAgo(10 * DAY),
+        },
+        {
+            id: 2,
+            body: "The designs are signed off. Thank you for the quick feedback! Next we build the menu pages.",
+            author: "jordan-dev",
+            createdAt: timeAgo(14 * DAY),
+        },
+        {
+            id: 1,
+            body: "Welcome! This page shows how your project is going. I'll post an update here each time a stage moves forward.",
+            author: "jordan-dev",
+            createdAt: timeAgo(18 * DAY),
+        },
     ],
 
     // kind is the client-facing category; the GitHub event it comes from:

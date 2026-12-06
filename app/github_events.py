@@ -2,8 +2,12 @@
 
 Nothing here uses Flask or the database: a payload goes in and a Translation
 comes out, so pytest covers every wording with plain dictionaries. The wording
-follows web/demo-data.js, and agent_plan.md ("Event translation") lists which
-events and actions become activity.
+follows web/demo-data.js; _TRANSLATORS lists the events handled, and each
+translator the actions that count.
+
+Most events become activity. Comments are different: an /update comment on
+the issue labelled client-updates is a message from the developer to the
+client (a DeveloperNote), kept apart from activity.
 
 Payloads are only translated after their signature is verified, but they are
 still treated as untrusted: a field the translation needs that is missing or
@@ -12,6 +16,7 @@ has the wrong type raises PayloadError instead of a KeyError or TypeError.
 
 import hashlib
 import hmac
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,6 +32,18 @@ SOURCE_KEY_MAX_LENGTH = 200
 CHECKS_PASSED_TITLE = "Automated checks passed"
 CHECKS_FAILED_TITLE = "Automated checks spotted a problem; the team is on it"
 FAILED_CONCLUSIONS = ("failure", "timed_out")
+
+# The developer's messages to the client are comments that start with
+# /update, on an issue with this label. The issue itself isn't activity.
+CLIENT_UPDATES_LABEL = "client-updates"
+# "/update", in any case, then whitespace or nothing: "/updates" isn't one.
+UPDATE_COMMAND = re.compile(r"\s*/update(?:\s(.*))?", re.IGNORECASE | re.DOTALL)
+# Anyone can comment on a public repository; only these comment authors can
+# write to it. The comment's author_association, not the sender's: the sender
+# of an edit can be someone else who edited the comment.
+WRITE_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
+# The width of progress_notes.author.
+AUTHOR_MAX_LENGTH = 100
 
 
 class PayloadError(ValueError):
@@ -44,16 +61,33 @@ class NewActivity:
 
 
 @dataclass(frozen=True)
+class DeveloperNote:
+    """A message from the developer to the client: a progress_notes row to write.
+
+    The comment ID identifies it, so an edit to the comment rewrites the same note.
+    """
+
+    comment_id: int
+    body: str  # the comment's text after /update; plain text, shown as written
+    author: str  # the commenter's GitHub username
+    created_at: datetime  # when the comment was posted; aware, in UTC
+
+
+@dataclass(frozen=True)
 class Translation:
     """What a delivery means for the status page.
 
     Either ignored_reason is set and nothing else matters, or the delivery
-    stores an activity, changes the repository's checks_state, or both.
+    does one or more of: store an activity, change the repository's
+    checks_state, write a developer's note, or remove the note of a comment
+    that is no longer a message (deleted, or edited without /update).
     """
 
     repository_github_id: int | None
     activity: NewActivity | None = None
     checks_state: str | None = None
+    note: DeveloperNote | None = None
+    removed_note_comment_id: int | None = None
     ignored_reason: str | None = None
 
     @property
@@ -175,6 +209,10 @@ def _translate_issues(payload: dict[str, Any], received_at: datetime) -> Transla
 
     repository_github_id = _field(payload, "repository.id", int)
     issue = _field(payload, "issue", dict)
+    if _has_client_updates_label(issue):
+        # The issue that holds the developer's messages isn't work to report.
+        # Only a label it already has counts, so create it with the label.
+        return _ignored(f"issue labelled {CLIENT_UPDATES_LABEL}")
     number = _field(payload, "issue.number", int)
     title = _field(payload, "issue.title", str)
 
@@ -202,6 +240,46 @@ def _translate_issues(payload: dict[str, Any], received_at: datetime) -> Transla
         f"issue:{number}:closed:{closed_at.strftime('%Y-%m-%dT%H:%M:%SZ')}",
     )
     return Translation(repository_github_id, activity=activity)
+
+
+def _translate_issue_comment(payload: dict[str, Any], received_at: datetime) -> Translation:
+    """An /update comment is the developer's message; the page follows its edits and deletion."""
+    action = _field(payload, "action", str)
+    if action not in ("created", "edited", "deleted"):
+        return _ignored(f"unsupported action: issue_comment {action}")
+
+    repository_github_id = _field(payload, "repository.id", int)
+    comment_id = _field(payload, "comment.id", int)
+    if action == "deleted":
+        # No label or author check: a note is only ever stored for a message,
+        # and removing a note that isn't there changes nothing.
+        return Translation(repository_github_id, removed_note_comment_id=comment_id)
+
+    issue = _field(payload, "issue", dict)
+    if issue.get("pull_request") is not None:
+        return _ignored("comment on a pull request")
+    if not _has_client_updates_label(issue):
+        return _ignored(f"comment on an issue not labelled {CLIENT_UPDATES_LABEL}")
+    association = _field(payload, "comment.author_association", str)
+    if association not in WRITE_ASSOCIATIONS:
+        return _ignored(f"comment by an author who can't write to the repository ({association})")
+
+    body = _update_text(_field(payload, "comment.body", str))
+    if body is None:
+        if action == "edited":
+            # Edited to take /update out (or to leave it empty): the comment
+            # is no longer a message, so its note, if any, goes.
+            return Translation(repository_github_id, removed_note_comment_id=comment_id)
+        return _ignored("comment is not an /update")
+
+    note = DeveloperNote(
+        comment_id,
+        body,
+        _cut_to_utf16_length(_field(payload, "comment.user.login", str), AUTHOR_MAX_LENGTH),
+        # Kept on an edit, so an edited message stays in its place in the list.
+        _github_time(payload, "comment.created_at"),
+    )
+    return Translation(repository_github_id, note=note)
 
 
 def _translate_workflow_run(payload: dict[str, Any], received_at: datetime) -> Translation:
@@ -249,6 +327,7 @@ _TRANSLATORS: dict[str, Callable[[dict[str, Any], datetime], Translation]] = {
     "push": _translate_push,
     "pull_request": _translate_pull_request,
     "issues": _translate_issues,
+    "issue_comment": _translate_issue_comment,
     "workflow_run": _translate_workflow_run,
 }
 
@@ -258,6 +337,35 @@ _TRANSLATORS: dict[str, Callable[[dict[str, Any], datetime], Translation]] = {
 
 def _ignored(reason: str) -> Translation:
     return Translation(repository_github_id=None, ignored_reason=reason)
+
+
+def _has_client_updates_label(issue: dict[str, Any]) -> bool:
+    """True if the issue carries the client-updates label, in any case, as GitHub matches label names.
+
+    Lenient: issues without a list of labels simply don't have it, so
+    ordinary issue deliveries never fail on this check.
+    """
+    labels = issue.get("labels")
+    if not isinstance(labels, list):
+        return False
+    return any(
+        isinstance(label, dict)
+        and isinstance(label.get("name"), str)
+        and label["name"].casefold() == CLIENT_UPDATES_LABEL
+        for label in labels
+    )
+
+
+def _update_text(body: str) -> str | None:
+    """The message in an /update comment, or None if the comment isn't one or says nothing.
+
+    Line breaks are kept (the page shows them) as \\n; GitHub sends \\r\\n.
+    """
+    match = UPDATE_COMMAND.fullmatch(body.replace("\r\n", "\n"))
+    if match is None:
+        return None
+    text = (match.group(1) or "").strip()
+    return text or None
 
 
 def _field(payload: dict[str, Any], path: str, expected_type: type) -> Any:

@@ -1,6 +1,8 @@
 """Tests for the seeds (seed.py) and the `flask seed-demo` and `flask seed-playground` commands."""
 
+import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -15,15 +17,16 @@ from app import app
 from models import Project
 from seed import (
     DEMO_MILESTONES,
-    DEMO_NEXT_STEPS,
+    DEMO_NOTE_AUTHOR,
+    DEMO_NOTES,
     DEMO_PROJECT_SLUG,
-    PLAYGROUND_NEXT_STEPS,
     PLAYGROUND_PROJECT_SLUG,
     seed_demo_project,
     seed_playground_project,
 )
 
 APP_DIR = Path(__file__).resolve().parents[1]
+DEMO_DATA_JS = APP_DIR.parent / "web" / "demo-data.js"
 
 
 @pytest.fixture
@@ -55,6 +58,15 @@ def test_the_app_starts_without_a_database_or_the_odbc_driver() -> None:
     )
 
     assert result.stdout.strip() == "False 200 503"
+
+
+def test_the_demo_notes_read_the_same_as_the_sample_data() -> None:
+    # Without a database the page shows demo-data.js; with one, the seed.
+    # Each body there is a double-quoted string, which JSON can read.
+    source = DEMO_DATA_JS.read_text(encoding="utf-8")
+    bodies = [json.loads(body) for body in re.findall(r'^ +body: ("(?:[^"\\]|\\.)*"),$', source, re.MULTILINE)]
+
+    assert bodies == [body for _, body in DEMO_NOTES]
 
 
 @pytest.mark.usefixtures("fresh_engine_cache")
@@ -92,8 +104,11 @@ def test_seed_adds_the_demo_project_with_its_written_progress(unseeded_session: 
     assert project.name == "Acme Bakery"
     assert project.status == "on_track"
     assert [(milestone.title, milestone.state) for milestone in project.milestones] == DEMO_MILESTONES
-    assert [step.title for step in project.next_steps] == DEMO_NEXT_STEPS
-    assert [note.author for note in project.progress_notes] == ["Jordan, your developer"]
+    assert project.next_steps == []  # the page no longer shows next steps
+    # progress_notes is oldest first; the seed lists them newest first.
+    assert [note.body for note in reversed(project.progress_notes)] == [body for _, body in DEMO_NOTES]
+    assert {note.author for note in project.progress_notes} == {DEMO_NOTE_AUTHOR}
+    assert all(note.github_comment_id is None for note in project.progress_notes)
     assert project.repositories == []  # repositories come from real GitHub repos, not the seed
     assert project.is_playground is False
 
@@ -109,9 +124,8 @@ def test_seed_adds_the_playground_with_how_to_try_it(unseeded_session: Session) 
     assert project.name == "Portfull Playground"
     assert project.status == "on_track"
     assert project.milestones == []  # the page hides the Progress block instead
-    assert [step.title for step in project.next_steps] == PLAYGROUND_NEXT_STEPS
-    assert [note.author for note in project.progress_notes] == ["Portfull"]
-    assert "last 24 hours" in project.progress_notes[0].body
+    assert project.progress_notes == []  # the page hides the updates; "Try it live" explains it
+    assert project.next_steps == []
     assert project.repositories == []  # connected with `flask connect-repo --project playground`
 
 

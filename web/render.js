@@ -39,6 +39,9 @@ const ACTIVITY_KINDS = {
 // New event kinds can reach the page before this file knows about them.
 const UNKNOWN_ACTIVITY_KIND = { icon: "dot-fill", badge: "neutral" };
 
+// The developer's newest messages shown at first; "Show earlier updates" reveals the rest.
+const VISIBLE_NOTES = 5;
+
 const CONNECTION_STATES = {
     demo: { text: "Sample data", tone: "neutral" },
     live: { text: "Live", tone: "success" },
@@ -64,11 +67,12 @@ const DAY = 24 * HOUR;
 export function renderProject(project) {
     renderHeader(project);
     renderPlayground(project.playground ?? null);
-    // A playground has no stages; "No stages shared yet" would look broken.
+    // A playground has no stages or developer; "No stages shared yet" and an
+    // empty updates list would look broken. Its "Try it live" text says enough.
     getElement("progress-block").hidden = Boolean(project.playground);
+    getElement("updates").hidden = Boolean(project.playground);
     renderMilestones(project.milestones ?? []);
-    renderLatestNote(project.latestNote ?? null);
-    renderNextSteps(project.nextSteps ?? []);
+    renderNotes(project.notes ?? []);
     renderActivity(project.activity ?? []);
     // Shown only once everything is drawn: a render that throws partway
     // leaves them hidden, and renderLoadError() takes over.
@@ -116,28 +120,21 @@ export function renderMilestones(milestones) {
     );
 }
 
-export function renderLatestNote(note) {
-    const callout = getElement("latest-note");
-    callout.hidden = !note;
-    if (!note) {
-        return;
-    }
-    getElement("latest-note-avatar").textContent = note.author.trim().charAt(0).toUpperCase();
-    getElement("latest-note-body").textContent = note.body;
-    getElement("latest-note-author").textContent = note.author;
-    setTime(getElement("latest-note-date"), note.createdAt, (date) => shortDateFormat.format(date));
-}
-
-// Display-only to-dos: clients can't tick them, so they aren't form inputs.
-export function renderNextSteps(steps) {
-    getElement("next-steps").replaceChildren(
-        ...steps.map((step) => {
-            const item = buildElement("li", { className: "checklist-item" });
-            item.append(buildCheckbox(false), buildElement("span", { className: "checklist-text", text: step.title }));
+// The developer's messages, newest first, as the API sends them. Draws the
+// whole list each time: a live update brings every note, so an edited or
+// removed one needs no merging. highlightIds marks notes that just arrived.
+export function renderNotes(notes, { highlightIds = new Set() } = {}) {
+    getElement("updates-list").replaceChildren(
+        ...notes.map((note) => {
+            const item = buildNoteItem(note);
+            if (highlightIds.has(note.id)) {
+                item.classList.add("is-new");
+            }
             return item;
         }),
     );
-    getElement("next-steps-empty").hidden = steps.length > 0;
+    getElement("updates-empty").hidden = notes.length > 0;
+    showEarlierNotes();
 }
 
 export function renderActivity(items) {
@@ -252,6 +249,53 @@ function renderWorkstreams(repositories) {
             return item;
         }),
     );
+}
+
+// ------------------------------------------------------------ note pieces
+
+function buildNoteItem(note) {
+    const item = buildElement("li", { className: "callout update" });
+
+    const avatar = buildElement("span", { className: "avatar", text: note.author.trim().charAt(0).toUpperCase() });
+    avatar.setAttribute("aria-hidden", "true");
+
+    const meta = buildElement("p", { className: "callout-meta" });
+    meta.append(
+        buildElement("span", { text: note.author }),
+        " · ",
+        buildTime(note.createdAt, (date) => shortDateFormat.format(date)),
+    );
+
+    const content = buildElement("div", { className: "callout-content" });
+    // Plain text from a GitHub comment; CSS keeps its line breaks.
+    content.append(buildElement("p", { className: "update-body", text: note.body }), meta);
+
+    item.append(avatar, content);
+    return item;
+}
+
+// Shows the newest notes, and the rest once the button is pressed. Whether
+// they're shown is kept on the list, so a live redraw doesn't fold them away.
+function showEarlierNotes() {
+    const list = getElement("updates-list");
+    const button = getElement("updates-more");
+    const items = [...list.children];
+    const earlierCount = Math.max(0, items.length - VISIBLE_NOTES);
+    const expanded = earlierCount > 0 && list.dataset.expanded === "true";
+
+    items.forEach((item, index) => {
+        item.hidden = index >= VISIBLE_NOTES && !expanded;
+    });
+    button.hidden = earlierCount === 0;
+    button.setAttribute("aria-expanded", String(expanded));
+    button.textContent = expanded
+        ? "Show fewer updates"
+        : `Show ${earlierCount} earlier ${earlierCount === 1 ? "update" : "updates"}`;
+    // A property, not addEventListener, so redrawing never adds a second handler.
+    button.onclick = () => {
+        list.dataset.expanded = String(!expanded);
+        showEarlierNotes();
+    };
 }
 
 // ---------------------------------------------------------- activity pieces
