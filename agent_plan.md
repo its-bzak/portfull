@@ -2,75 +2,83 @@
 
 The goal, scope and definition of done for the feature in progress. This file is rewritten at the start of each feature; history lives in Git and `session_memory.md`.
 
-**Feature:** Run SQL Server locally and connect the app to it
-**Branch:** `feature/database-models`
-**Status:** Implemented and verified; in review (pull request into `main`)
-**Last updated:** 2026-12-05
+**Feature:** Schema v1: SQLAlchemy models and the first Alembic migration
+**Branch:** `feature/schema-v1`
+**Status:** In progress
+**Last updated:** 2026-12-06
 
 ## Goal
 
-`docker compose up -d` runs Microsoft SQL Server 2022 locally, with the `portfull` database created automatically, and the Flask app has a tested way to connect to it.
+`alembic upgrade head` creates every table the MVP needs in the local SQL Server, and `flask seed-demo` fills in the Acme Bakery demo project's written progress. The webhook endpoint, the backfill and the status page API can then be built on this schema without changing it.
 
-This feature creates **no tables**. It is the smallest piece that every later MVP feature depends on, and doing it alone keeps Docker, ODBC driver and connection-string problems out of the schema and webhook work.
+## Schema
 
-## In scope
+Two kinds of data, kept in separate tables (CLAUDE.md §3):
 
-1. **`compose.yaml`** at the repo root:
-   - A `sqlserver` service using `mcr.microsoft.com/mssql/server:2022-latest` on port 1433.
-   - A named volume, so data survives container restarts.
-   - A health check that uses the image's `sqlcmd`.
-   - A one-shot init service that waits for the health check and creates the `portfull` database only if it doesn't exist yet.
-2. **Configuration:**
-   - `MSSQL_SA_PASSWORD` and `DATABASE_URL` come from the gitignored `.env`.
-   - `.env.example` and the README configuration table get placeholders only, never real values.
-3. **`app/database.py`:**
-   - Builds a SQLAlchemy engine from `DATABASE_URL`, created lazily on first use so the app still starts without a database.
-   - Raises a clear error if `DATABASE_URL` is missing.
-   - `check_connection()` runs `SELECT 1`.
-4. **Dependencies,** pinned in `app/requirements.txt`:
-   - `SQLAlchemy` and `pyodbc`.
-   - `python-dotenv`: Flask loads `.env` automatically when it's installed, so variables don't have to be set by hand each session.
-5. **Tests:**
-   - Unit tests: a missing `DATABASE_URL` gives a clear error, and importing the app doesn't connect to anything.
-   - One integration test runs `SELECT 1` against the container. It is skipped with a reason when `DATABASE_URL` isn't set.
-6. **Docs:**
-   - New `docs/setup.md` covering Docker SQL Server, the ODBC driver and connection-string gotchas, linked from the README's "Running locally".
-   - Update the CLAUDE.md §4 structure.
+- **GitHub activity:** `repositories`, `activity_events`, `webhook_deliveries`.
+- **Client communication, written by the developer:** `milestones`, `progress_notes`, `next_steps`.
+
+| Table | Columns (besides `id`) | Notes |
+|---|---|---|
+| `projects` | `slug` (unique), `name`, `summary`, `status`, `created_at` | `status`: on_track / needs_attention / paused, set manually |
+| `repositories` | `project_id`, `github_id` (unique), `full_name`, `display_name`, `checks_state`, `created_at` | `github_id` survives repository renames, unlike `full_name`. `checks_state`: passing / failing / pending, or NULL before CI reports |
+| `activity_events` | `repository_id`, `kind`, `title`, `occurred_at`, `source_key`, `created_at` | `title` is already plain English. Unique on (`repository_id`, `source_key`) |
+| `webhook_deliveries` | `delivery_id` (primary key), `event`, `received_at` | One row per `X-GitHub-Delivery` |
+| `milestones` | `project_id`, `position`, `title`, `state` | `state`: done / in_progress / upcoming |
+| `progress_notes` | `project_id`, `body`, `author`, `created_at` | The latest one is shown; older ones are kept |
+| `next_steps` | `project_id`, `position`, `title` | Display-only to-dos: clients can't tick them |
+
+`kind` takes the values `render.js` already knows: work_saved, review_started, feature_finished, item_added, item_resolved, checks_passed, checks_failed.
+
+### Design decisions
+
+- **Deliveries get their own table.** Backfilled events have no delivery ID, and SQL Server allows only one NULL in a UNIQUE column. A `webhook_deliveries` table keyed by the delivery ID (`UNIQUEIDENTIFIER`) deduplicates deliveries without a nullable unique column on events.
+- **Events also have a natural key (`source_key`).** It identifies the GitHub object an event came from (for example a pull request and the action on it). It stops the same activity being stored twice when the backfill and a webhook overlap, or when the backfill is run again. The webhook feature decides the key format.
+- **Titles are translated when they're written.** Events store the finished plain-English title, not raw payloads. This keeps reads simple. The trade-off: changing the wording later doesn't rewrite old events.
+- **Timestamps are `DATETIMEOFFSET`, always in UTC.** A small column type rejects naive datetimes and converts aware ones to UTC before they're stored. GitHub sends some timestamps with local offsets (commit times in push events, for example). Values read back are timezone-aware UTC datetimes.
+- **All text columns are `NVARCHAR`**, so non-ASCII text from GitHub survives. pyodbc also sends Python strings as `NVARCHAR` parameters, and comparing those against `VARCHAR` columns forces an implicit conversion that can stop SQL Server from using an index. The exception is the fixed status and kind codes: they're short `VARCHAR` columns with a `CHECK` constraint, because SQL Server has no enum type.
+- **Every constraint has a predictable name,** through a SQLAlchemy naming convention. Otherwise SQL Server generates random names (`PK__projects__3213E83F…`), which make later migrations fragile.
+- **Child rows are deleted with their parent** (`ON DELETE CASCADE`). Deleting a project removes its repositories, events, milestones, notes and next steps.
+- **No stored "last updated" time on projects.** The API will work it out from the newest activity or note.
+
+## Slices (one commit each)
+
+1. **Plan:** this file.
+2. **Models:** `app/models.py`, with unit tests that need no database: column types compiled for SQL Server, constraint names, UTC handling.
+3. **Alembic and the first migration:**
+   - Pin `alembic` in `app/requirements.txt`.
+   - Add `alembic.ini` and `migrations/`. `env.py` reads `DATABASE_URL` through `app/database.py`, so there's one source of configuration.
+   - Generate the first migration with autogenerate, then review it by hand.
+   - Tests:
+     - A unit test checks there's a single migration head and renders the migration's SQL offline, upgrade and downgrade.
+     - Database tests check the database matches the models, and round-trip data in a transaction that's rolled back.
+4. **Seed:** a `flask seed-demo` command that adds the Acme Bakery project, its milestones, latest note and next steps (the same content as `web/demo-data.js`). It doesn't add repositories or activity: those come from real GitHub repositories in the backfill feature.
+5. **Docs:**
+   - `docs/setup.md`: migrations and seeding.
+   - README: roadmap and design decisions.
+   - CLAUDE.md §4 and §5, `repository.md`, `session_memory.md`.
 
 ## Out of scope
 
-These are the next features, in order, each in its own PR:
-
-1. **Schema v1:** SQLAlchemy models and the first Alembic migration.
-2. **Webhook endpoint:** signature verification and delivery deduplication.
-3. **History backfill** through the GitHub REST API.
-4. **Status page API** backed by the database, replacing `web/demo-data.js`.
-5. **Socket.IO** live updates.
-6. **Hosted SQL Server** and deployment.
+The next features, each in its own PR:
+- Webhook endpoint (signature verification, deduplication, translation).
+- History backfill and connecting repositories.
+- Status page API replacing `web/demo-data.js`.
+- Socket.IO.
+- Hosted SQL Server and deployment.
 
 ## Done when
 
-- [x] `docker compose up -d` gives a ready `portfull` database with no manual SQL.
-- [x] With `.env` filled in, the integration test connects and runs `SELECT 1`.
-- [x] `pytest` passes on a machine without Docker; the integration test is skipped, not failed.
-- [x] The app still starts and serves the sample-data page with no database running, so interviewers can run it without Docker.
-- [x] No secrets in Git; every new variable is in `.env.example` and the README configuration table.
+- [ ] `alembic upgrade head` creates all seven tables on the local container, and `alembic downgrade base` removes them.
+- [ ] A test proves the migration matches the models (no autogenerate differences).
+- [ ] `flask seed-demo` adds the demo project once; running it again changes nothing.
+- [ ] `pytest` passes on a machine without Docker (database tests skipped), and `pytest -m database` passes against the container.
+- [ ] Importing the app still loads neither `database.py` nor pyodbc, so the sample-data page runs without the ODBC driver.
+- [ ] The docs describe the new commands.
 
 ## Gotchas to handle
 
-- **Encryption:** ODBC Driver 18 encrypts by default, and the local container's certificate is self-signed. The local `DATABASE_URL` therefore needs `TrustServerCertificate=yes`. The hosted database won't need it.
-- **SA password set once:** `MSSQL_SA_PASSWORD` applies only when the data volume is first created. Changing it later needs `docker compose down -v`, which deletes the data.
-- **SA password:** SQL Server requires 8+ characters drawn from 3 of 4 types (upper case, lower case, digits, symbols). Letters and digits alone avoid URL-encoding the password inside `DATABASE_URL`.
-- **Architecture:** SQL Server images are x64 only. That's fine on this machine; Apple Silicon users need Docker Desktop's Rosetta emulation.
-- **Login:** the SA login is for local development only. The hosted database gets its own login later.
-
-## Notes
-
-- This PR covers the connection only. Models come in the next PR, on their own branch.
-
-## Found during implementation
-
-- **`localhost` doesn't work in `DATABASE_URL` on Windows.** It resolves to IPv6 `::1` first, and the container is published on IPv4 `127.0.0.1` only, so the ODBC driver timed out. The URL uses `127.0.0.1`.
-- **`docker compose up -d --wait` exits with 1,** because the one-shot `create-database` service exits by design. The docs use `docker compose up -d`, then `docker compose ps -a`.
-- **Python 3.11+ is now required:** SQLAlchemy 2.1.10 and pyodbc 5.5.0 need it. The README prerequisite was updated.
-- **The SA password is set once.** Changing it later fails the health check ("Password did not match"); this was verified and documented in `docs/setup.md`.
+- **The status page must work without the database:** `app.py` must not import `database.py` or `models.py` at module level (CLAUDE.md §11). The seed command imports them inside the command function.
+- **Migrations shouldn't import app code** that can change later. `env.py` renders the custom UTC column type as plain `sa.DateTime(timezone=True)` in generated migrations.
+- **Alembic's `.ini` interpolation breaks on `%`** in URLs. `env.py` passes the engine or URL to Alembic directly, never through `config.set_main_option`.
+- **Never print `DATABASE_URL`:** it contains the password.
