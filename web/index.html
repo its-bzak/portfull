@@ -25,7 +25,8 @@
             <h1 id="project-name">Loading project…</h1>
             <p id="project-summary" class="project-summary"></p>
 
-            <dl class="properties">
+            <!-- Hidden while loading; renderProject() shows them and the panes. -->
+            <dl id="project-properties" class="properties" hidden>
                 <div class="property">
                     <dt><span class="property-icon" data-icon="pulse"></span>Status</dt>
                     <dd><span id="project-status" class="tag" hidden></span></dd>
@@ -41,7 +42,7 @@
             </dl>
         </header>
 
-        <main id="bottom-container">
+        <main id="bottom-container" hidden>
             <!-- Left: what the developer writes for the client. -->
             <section id="left-pane" class="pane" aria-labelledby="progress-heading">
                 <div class="section-heading">

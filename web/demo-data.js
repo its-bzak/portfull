@@ -1,5 +1,6 @@
-// Sample data for the Acme Bakery demo, shaped like the planned
-// GET /api/projects/<slug> response. Replace it with a fetch once the API exists.
+// Sample data for the Acme Bakery demo, shaped like the
+// GET /api/projects/<slug> response (app/status_page.py). The page shows it
+// only when the server runs without a database.
 //
 // Activity titles arrive already written in plain English: translating GitHub
 // events into client wording belongs in the backend, where pytest can cover it.

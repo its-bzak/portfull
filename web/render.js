@@ -67,6 +67,10 @@ export function renderProject(project) {
     renderLatestNote(project.latestNote ?? null);
     renderNextSteps(project.nextSteps ?? []);
     renderActivity(project.activity ?? []);
+    // Shown only once everything is drawn: a render that throws partway
+    // leaves them hidden, and renderLoadError() takes over.
+    getElement("project-properties").hidden = false;
+    getElement("bottom-container").hidden = false;
 }
 
 export function renderHeader(project) {
@@ -154,6 +158,17 @@ export function prependActivityItem(item) {
     updateActivityEmptyState(feed);
 }
 
+// For a page with no project to show: says why in the header and hides the
+// rest, including anything a render that failed partway left behind.
+export function renderLoadError(title, message) {
+    document.title = `${title} · Portfull`;
+    getElement("breadcrumb-project").textContent = "";
+    getElement("project-name").textContent = title;
+    getElement("project-summary").textContent = message;
+    getElement("project-properties").hidden = true;
+    getElement("bottom-container").hidden = true;
+}
+
 export function renderConnectionStatus(state) {
     const connection = CONNECTION_STATES[state];
     if (!connection) {
@@ -187,7 +202,10 @@ function renderProjectStatus(status) {
 }
 
 function renderWorkstreams(repositories) {
-    getElement("workstreams").replaceChildren(
+    const list = getElement("workstreams");
+    // A project with no repositories connected yet has no parts to list.
+    list.closest(".property").hidden = repositories.length === 0;
+    list.replaceChildren(
         ...repositories.map((repository) => {
             const item = buildElement("li", { className: "workstream" });
             const checks = CHECK_STATES[repository.checks];

@@ -172,6 +172,11 @@ p {
     color: var(--color-fg-muted);
 }
 
+/* No project name yet (loading) or none to show (error): no stray "/". */
+.breadcrumb li:empty {
+    display: none;
+}
+
 .breadcrumb .brand {
     font-weight: 600;
 }
@@ -542,4 +547,9 @@ p {
     border-top: 1px solid var(--color-border-muted);
     color: var(--color-fg-muted);
     font-size: var(--font-size-small);
+}
+
+/* Loading and error states hide the panes; the header's rule is enough. */
+#bottom-container[hidden] + .site-footer {
+    border-top: 0;
 }
