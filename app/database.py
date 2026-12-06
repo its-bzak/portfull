@@ -10,6 +10,7 @@ from functools import cache
 
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import ArgumentError
+from sqlalchemy.orm import Session
 
 SETUP_HINT = "See docs/setup.md to configure the local database."
 
@@ -40,6 +41,17 @@ def get_engine() -> Engine:
         raise DatabaseConfigError(
             f"DATABASE_URL is not a valid SQLAlchemy URL. {SETUP_HINT}"
         ) from error
+
+
+def get_session() -> Session:
+    """Return a new session on the shared engine; the caller commits and closes it.
+
+    The webhook route and the CLI commands get their sessions here, so tests
+    can patch this function to hand them a session that's rolled back.
+    expire_on_commit=False keeps the objects stored in a request readable
+    after its commit, for example to broadcast new activity.
+    """
+    return Session(get_engine(), expire_on_commit=False)
 
 
 def check_connection() -> None:

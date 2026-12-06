@@ -44,6 +44,13 @@ def test_unparseable_url_raises_config_error_without_leaking_it(monkeypatch: pyt
     assert "Secret123" not in str(error.value)
 
 
+def test_get_session_without_database_url_raises_config_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    with pytest.raises(database.DatabaseConfigError, match="DATABASE_URL is not set"):
+        database.get_session()
+
+
 def test_importing_module_needs_no_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
     # The engine is created lazily, so the app can start without a database.
     monkeypatch.delenv("DATABASE_URL", raising=False)
