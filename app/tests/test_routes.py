@@ -54,7 +54,8 @@ def test_the_live_client_is_the_vendored_socket_io_build(client: FlaskClient) ->
     # live.js imports it by this path; vendor/README.md says where it came from.
     body = client.get("/vendor/socket.io.esm.min.js").get_data(as_text=True)
 
-    assert body.startswith("/*!\n * Socket.IO v4.8.4")
+    # By line: a Windows checkout can turn the file's LF line endings into CRLF.
+    assert body.splitlines()[:2] == ["/*!", " * Socket.IO v4.8.4"]
     assert "sourceMappingURL" not in body  # the map isn't vendored
 
 
