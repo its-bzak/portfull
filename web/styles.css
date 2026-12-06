@@ -270,11 +270,59 @@ p {
     margin-top: var(--space-4);
 }
 
+/* Groups part of a pane, keeping the pane's spacing inside it. */
+.pane-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
 .section-heading {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-4);
+}
+
+/* ------------------------------------------- playground: try it live */
+
+.try-it {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background-color: var(--color-canvas-subtle);
+}
+
+.try-it-note {
+    color: var(--color-fg-muted);
+    font-size: var(--font-size-meta);
+}
+
+/* GitHub's primary button: white on --color-success-emphasis is 4.5:1. */
+.button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-4);
+    border: 1px solid rgba(31, 35, 40, 0.15);
+    border-radius: var(--radius);
+    background-color: var(--color-success-emphasis);
+    color: #ffffff;
+    font-size: var(--font-size-meta);
+    font-weight: 500;
+    line-height: 1.5rem;
+    text-decoration: none;
+}
+
+.button:hover {
+    background-color: var(--color-success);
+}
+
+.button-icon {
+    display: inline-flex;
 }
 
 .section-heading-meta {
