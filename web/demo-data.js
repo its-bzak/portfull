@@ -72,4 +72,8 @@ export const demoProject = {
         { id: 2, kind: "work_saved", repository: "Mobile app", title: "5 changes saved to the Mobile app", occurredAt: timeAgo(2 * DAY + HOUR) },
         { id: 1, kind: "feature_finished", repository: "Website", title: "Finished and added: Menu pages", occurredAt: timeAgo(3 * DAY) },
     ],
+
+    // Only a playground (a public demo, docs/playground.md) has this:
+    // { repositoryUrl, newIssueUrl }, for its "Try it live" link.
+    playground: null,
 };

@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -145,6 +146,34 @@ def test_a_stored_webhook_is_the_newest_activity(
     assert item["repository"] == "Website"
     assert item["occurredAt"] == "2026-12-05T14:30:00Z"
     assert response.json["repositories"] == [{"displayName": "Website", "checks": None}]
+
+
+@pytest.mark.database
+def test_a_playground_lists_only_recent_issues_and_links_to_its_repository(
+    client: FlaskClient, app_session: Session, load_payload: LoadPayload, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", SECRET)
+    project = models.Project(slug=f"test-{uuid4().hex[:12]}", name="Playground", status="on_track", is_playground=True)
+    app_session.add(
+        models.Repository(project=project, github_id=REPOSITORY_ID, full_name="octo-org/website", display_name="Website")
+    )
+    app_session.flush()
+    slug = project.slug
+    old_issue = load_payload("issues_opened")  # opened 2026-12-04, more than 24 hours ago
+    new_issue = load_payload("issues_opened")
+    new_issue["issue"].update(
+        number=18,
+        title="Hello from a visitor",
+        created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+    for payload in (old_issue, new_issue):
+        assert post_delivery(client, encode(payload), event="issues").json == {"status": "stored", "activity": 1}
+    response = client.get(f"/api/projects/{slug}")
+
+    assert [item["title"] for item in response.json["activity"]] == ["Added to the list: Hello from a visitor"]
+    assert response.json["playground"]["repositoryUrl"] == "https://github.com/octo-org/website"
+    assert response.json["playground"]["newIssueUrl"].startswith("https://github.com/octo-org/website/issues/new?")
 
 
 @pytest.mark.database
