@@ -18,19 +18,19 @@ Current development context for Portfull. Verify against the codebase and Git st
   - `main`, and `feature/status-page-api`, which was created from `744ff92`.
   - The merged feature branches were deleted on 2026-12-06.
   - `gh` isn't installed, so PRs are opened from a prefilled compare link.
-- **Current feature: the status page API.** The user confirmed all five decisions in `agent_plan.md` on 2026-12-06. Its workflow is one commit per slice, with no push until the user reviews.
+- **Current feature: the status page API, implemented on `feature/status-page-api` (2026-12-06).** All six slices are committed (`af2dea3`…), with no push and no PR yet: they're waiting for the user's review. See "Status page API" below and `agent_plan.md`.
 - **Hosting is decided (2026-12-06): option A.** That's Azure App Service, B1 Linux running a container, plus Azure SQL Database Basic. It's the next feature after the API, with the first ADR. See "Hosting options".
-- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: the end-to-end check removed its test rows.
-- **Tests:** 221 passed with SQL Server running. With `DATABASE_URL` blank, 180 pass and 41 are skipped.
+- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: both end-to-end checks removed their test rows.
+- **Tests:** 252 passed with SQL Server running. With `DATABASE_URL` blank, 198 pass and 54 are skipped.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
 - **This machine:**
   - Docker Desktop 4.101.0 is installed per user, in `AppData\Local\Programs\DockerDesktop`.
   - AMD64 processor; ODBC Driver 17 and 18 for SQL Server.
   - A separate SQL Server Express instance (`MSSQL$SQLEXPRESS`) also runs here. It isn't on port 1433, so it doesn't conflict with the container.
 - **`app/requirements.txt`** pins Flask 3.1.3, SQLAlchemy 2.1.10, pyodbc 5.5.0, alembic 1.20.1, python-dotenv 1.2.4 and pytest 9.2.0. Python 3.11+ is required.
-- **`web/`** is the client status page. It still renders `demo-data.js`; the API that will replace it isn't built. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
+- **`web/`** is the client status page, at `/projects/<slug>`. It loads the project from `GET /api/projects/<slug>` through `web/api.js`, and shows `demo-data.js` only when the API says no database is configured. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
 - **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
-- **Not built yet:** the backfill, the API and Socket.IO. Nothing is deployed.
+- **Not built yet:** the backfill and Socket.IO. Nothing is deployed.
 - **The user's `.env`** has `DATABASE_URL` and `MSSQL_SA_PASSWORD` set, but no `GITHUB_WEBHOOK_SECRET`. Until it's set, the webhook endpoint answers 500 locally, by design. This was checked with lengths and booleans only.
 
 ## Hosting options (presented 2026-12-06; the user chose A, all Azure)
@@ -52,6 +52,28 @@ Current development context for Portfull. Verify against the codebase and Git st
   - `alembic upgrade head` on deploy;
   - secrets set as host environment variables;
   - a hosted `DATABASE_URL` without `TrustServerCertificate`.
+
+## Status page API (2026-12-06)
+
+- **Built:**
+  - `app/status_page.py`: `load_status_page()`, in the shape of `demoProject`.
+  - `app/api.py`: `GET /api/projects/<slug>`.
+  - The page routes in `app.py`.
+  - `web/api.js`, plus the page states in `index.js` and `renderLoadError()`.
+  - The docs.
+- **Decisions:** the five in `agent_plan.md`, all confirmed by the user.
+- **Small UI fixes beyond the plan, from the browser check:**
+  - The properties and panes stay hidden until the render finishes.
+  - No Parts row without repositories.
+  - No stray breadcrumb "/".
+  - No double rule on error pages.
+- **How it was checked:**
+  - Headless Chrome over the DevTools protocol, using Node 22's built-in WebSocket with no dependencies. The script was in the session scratchpad, not the repo.
+  - A stub server faked a host's 503 and broken responses.
+- **Known gaps:**
+  - A database outage shows "Loading project…" for about 16 s (the ODBC login timeout) before the error. Revisit with hosting.
+  - The footer's "updates automatically" is only true once Socket.IO exists.
+- **Lesson:** `load_dotenv()` with no path searches from the calling script's folder, not the working directory. A script outside the repo must pass `.env`'s path.
 
 ## Webhook endpoint (2026-12-06)
 
@@ -131,7 +153,7 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Next steps (agreed priority, 2026-12-06)
 
-1. **Status page API:** planned in `agent_plan.md`. It makes stored webhook activity visible on the page, and the user chose it as the next feature.
+1. **Status page API:** implemented, waiting for the user's review, then push and a PR into `main`.
 2. **Hosting (option A, all Azure):**
    - Write a Dockerfile.
    - Provision App Service B1 and Azure SQL Basic, run `alembic upgrade head` there, and deploy.

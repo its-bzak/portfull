@@ -11,7 +11,7 @@
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The schema and the webhook endpoint are built; the backfill, Socket.IO, the status page API and deployment are not yet.
+**Current status:** MVP (in development). The schema, the webhook endpoint and the status page API are built, and the page shows real data from SQL Server; the backfill, Socket.IO and deployment (decided: Azure App Service + Azure SQL Database) are not yet.
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -60,12 +60,14 @@ Important architectural decisions:
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point; serves web/ at the site root; `seed-demo`, `connect-repo`
+│   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `connect-repo`
 │   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), get_session(), check_connection()
 │   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
 │   ├── github_events.py  # Webhook signatures and event → plain-English translation (no Flask, no database)
 │   ├── deliveries.py     # record_delivery(): delivery dedup, activity storage, checks_state
 │   ├── webhooks.py       # Blueprint: POST /webhooks/github
+│   ├── status_page.py    # load_status_page(): a project's page data, shaped like web/demo-data.js
+│   ├── api.py            # Blueprint: GET /api/projects/<slug> (404, 500, 503 with code database_not_configured)
 │   ├── repositories.py   # connect_repository() for `flask connect-repo`
 │   ├── seed.py           # Acme Bakery demo project (written progress only)
 │   ├── requirements.txt  # Python dependencies (runtime and test)
@@ -75,10 +77,11 @@ portfull/
 │   └── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
 ├── web/                  # Frontend: static files served by Flask
 │   ├── index.html        # Client status page markup
-│   ├── index.js          # Entry module: chooses the data source, calls render.js
+│   ├── index.js          # Entry module: reads the slug, picks real data, sample data or an error state
+│   ├── api.js            # fetchProject(): GET /api/projects/<slug>, as project / no-database / not-found / error
 │   ├── render.js         # DOM rendering only (no data loading, no sockets)
 │   ├── icons.js          # A few Octicons as inline SVG path data (MIT, vendored)
-│   ├── demo-data.js      # Sample Acme Bakery data, shaped like the planned API
+│   ├── demo-data.js      # Sample Acme Bakery data, shaped like the API; shown only without a database
 │   ├── styles.css        # Design tokens (GitHub Primer light) and component styles
 │   └── favicon.svg
 ├── migrations/           # Alembic: env.py (reads DATABASE_URL via database.py), versions/
@@ -229,6 +232,7 @@ Security:
 
 - **Virtual environment:** it belongs at the repo root as `.venv/` (gitignored). An older `app/venv/` may exist locally; it is unused and can be deleted.
 - **The frontend needs a server:** `web/` uses ES modules, which browsers won't load from `file://`. View the page through Flask. Module scripts must be served as `text/javascript`; on Windows the registry can map `.js` to `text/plain`, so `app/tests/test_routes.py` guards the MIME type.
+- **Sample data only for the API's own "no database" answer:** the page shows `demo-data.js` only for a 503 with `code: "database_not_configured"`. Hosts such as Azure App Service answer 503 themselves while the app is down, and every other failure must show the error state: a client must never see sample data as their project. Static paths in `index.html` stay absolute (`/index.js`), because the page is served at `/projects/<slug>`.
 - **Webhook signatures** must be computed over the raw body (`request.get_data()`), not re-serialized JSON, or verification fails.
 - **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
 - **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.

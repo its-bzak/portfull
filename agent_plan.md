@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** Status page API: serve a project's real data from SQL Server, and switch the status page from sample data to it
 **Branch:** `feature/status-page-api` (created from `main` at `744ff92`)
-**Status:** Planned. The user confirmed the decisions below on 2026-12-06. Implementation not started; this plan is slice 1.
+**Status:** Implemented on the branch (2026-12-06): slices 1–6 are committed, not pushed, waiting for the user's review. The user confirmed the decisions below on 2026-12-06.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -154,14 +154,35 @@ The next features, each in its own PR:
 
 ## Done when
 
-- [ ] `/projects/acme-bakery` shows the seeded milestones, note and next steps, and the activity stored from connected repositories, read from SQL Server.
-- [ ] A signed delivery sent to the local server appears on the page after a reload.
-- [ ] With no `DATABASE_URL`, the page still shows the sample data with the "Sample data" tag.
-- [ ] An unknown slug shows "Project not found". A database failure shows the error state, not sample data.
-- [ ] `/` redirects to the demo project.
-- [ ] Every test in "Tests" exists and passes, and `pytest` still passes without Docker.
-- [ ] Checked in a real browser, at desktop width and at 390 px: no console errors and no horizontal overflow.
-- [ ] The docs from slice 6 are updated.
+- [x] `/projects/acme-bakery` shows the seeded milestones, note and next steps, and the activity stored from connected repositories, read from SQL Server.
+- [x] A signed delivery sent to the local server appears on the page after a reload.
+- [x] With no `DATABASE_URL`, the page still shows the sample data with the "Sample data" tag.
+- [x] An unknown slug shows "Project not found". A database failure shows the error state, not sample data.
+- [x] `/` redirects to the demo project.
+- [x] Every test in "Tests" exists and passes, and `pytest` still passes without Docker.
+- [x] Checked in a real browser, at desktop width and at 390 px: no console errors and no horizontal overflow.
+- [x] The docs from slice 6 are updated.
+
+## Implementation notes (2026-12-06)
+
+- **Tests:** 252 pass with SQL Server. With `DATABASE_URL` blank, 198 pass and 54 are skipped.
+- **Browser check:** headless Chrome over the DevTools protocol, at 1280 and 390 px. The cases:
+  - the database;
+  - no database (sample data);
+  - an unknown slug, and a malformed escape (`/projects/%E0`);
+  - a database outage (500);
+  - from a stub server: a host's 503 with no code, a 200 that isn't JSON, and data `render.js` can't draw.
+
+  None overflowed or threw. The only console lines were Chrome's network log for the deliberate non-2xx responses, and the page's own `console.error` for the broken stub responses.
+- **End to end:** `connect-repo` for `octo-org/website`, then signed push, pull request and CI deliveries to `flask run` with a throwaway secret. After a reload, all three appeared on `/projects/acme-bakery`, with "Website" passing under Parts. The test rows were removed afterwards.
+- **Beyond the plan (small UI fixes found in the browser check):**
+  - The properties and panes stay hidden until `renderProject()` finishes. So loading shows only the heading, and a render that throws can't leave a half-drawn page.
+  - The Parts row is hidden while a project has no connected repository.
+  - An empty breadcrumb item no longer leaves a stray "/".
+  - When the panes are hidden, the footer drops its top rule, so there's no double line.
+- **Known gaps:**
+  - During a database outage, the page shows "Loading project…" for about 16 seconds before the error, because of the ODBC driver's 15-second login timeout. Revisit the timeout with the hosting feature.
+  - The footer says the page "updates automatically", which is true only once Socket.IO exists.
 
 ## Where to find things
 

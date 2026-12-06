@@ -82,6 +82,8 @@ pytest -m database
 
 This runs only the tests that need SQL Server. They connect with `DATABASE_URL`, check that the schema matches the models, and test the tables' constraints and webhook storage. Each test runs in a transaction that's rolled back, so your data is left as it was. A plain `pytest` runs them too whenever `DATABASE_URL` is set, and skips them when it isn't.
 
+Then start the app with `flask --app app/app.py run --debug` and open http://127.0.0.1:5000. The page now shows the demo project from the database: the same milestones and note as the sample data, without the "Sample data" tag, and no activity until a repository is connected. If it says "We couldn't load this project", the terminal running Flask logs why.
+
 ## 6. Receive webhooks locally
 
 GitHub delivers activity to `POST /webhooks/github`. Every delivery must be signed with a secret shared with GitHub, and only deliveries from repositories connected to a project are stored. Until a tunnel lets GitHub reach your machine (a later task), you can send signed test deliveries to the local server yourself.
@@ -164,6 +166,8 @@ It prints `200 {"activity":1,"status":"stored"}`. Then try these:
 | `send("ping", "app/tests/payloads/ping.json")` | `200 {"reason":"ping","status":"ignored"}` |
 
 The other payloads are `pull_request_opened.json` (event `pull_request`), `issues_opened.json` and `issues_closed.json` (event `issues`), and `workflow_run_completed.json` (event `workflow_run`).
+
+Reload http://127.0.0.1:5000 to see the stored activity on the Acme Bakery page, with "Website (test)" listed under Parts. For now the page loads once; Socket.IO will add new events without a reload.
 
 The endpoint's other answers:
 
