@@ -10,16 +10,10 @@ Current development context for Portfull. Verify against the codebase and Git st
   - The status page skeleton (PR #2).
   - The local SQL Server connection (PR #3).
   - Schema v1 (PR #4, `d7c5fd4`): `app/models.py` (7 tables), the first migration `8b10832b8e63`, `flask seed-demo`, tests and docs.
-- **Next feature:** the webhook endpoint, planned in `agent_plan.md` on the branch `feature/webhook-endpoint` (created from `d7c5fd4`, not pushed).
-  - On 2026-12-06 the user accepted all four recommended decisions:
-    - `flask connect-repo` is in scope.
-    - CI comes from `workflow_run`, default branch only.
-    - The import rule is narrowed to "don't load pyodbc".
-    - No real GitHub deliveries yet.
-  - Only the plan is committed. Implementation starts in a new session, from slice 2.
-  - CLAUDE.md §11 still states the old import rule; slice 4 changes it.
-- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project.
-- **Tests:** the full suite has 58 passed with SQL Server running. With `DATABASE_URL` blank, 40 pass and 14 are skipped.
+  - The webhook plan (PR #5, `6fb8b5e`).
+- **Webhook endpoint implemented, not pushed:** on `feature/webhook-endpoint`, fast-forwarded to `main` after PR #5. There's one commit per slice (`207ddb7`, `35f694e`, `dee7601`, `8def317`, then docs). The user reviews the commits, then decides on push and PR. See "Webhook endpoint" below.
+- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: the end-to-end check removed its test rows.
+- **Tests:** 221 passed with SQL Server running. With `DATABASE_URL` blank, 180 pass and 41 are skipped.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
 - **This machine:**
   - Docker Desktop 4.101.0 is installed per user, in `AppData\Local\Programs\DockerDesktop`.
@@ -28,7 +22,45 @@ Current development context for Portfull. Verify against the codebase and Git st
 - **`app/requirements.txt`** pins Flask 3.1.3, SQLAlchemy 2.1.10, pyodbc 5.5.0, alembic 1.20.1, python-dotenv 1.2.4 and pytest 9.2.0. Python 3.11+ is required.
 - **`web/`** is the client status page. It still renders `demo-data.js`; the API that will replace it isn't built. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
 - **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
-- **Not built yet:** the webhook endpoint, the backfill, the API and Socket.IO. Nothing is deployed.
+- **Not built yet:** the backfill, the API and Socket.IO. Nothing is deployed.
+
+## Webhook endpoint (2026-12-06)
+
+- **Built:**
+  - `github_events.py`: signatures and translation, pure.
+  - `deliveries.py`: `record_delivery()`.
+  - `webhooks.py`: the `POST /webhooks/github` blueprint.
+  - `repositories.py` and `flask connect-repo`.
+  - `database.get_session()`.
+  - Payload fixtures in `app/tests/payloads/`, for the placeholder repository `octo-org/website` with ID `9000000000101`.
+- **User decisions:**
+  - The four in `agent_plan.md`.
+  - Plus: "N changes saved" counts only `distinct` commits.
+  - Plus: one commit per slice, reviewed at the end, with no push.
+- **Refinements Claude proposed and the user approved with the plan** (listed in `agent_plan.md`):
+  - Translation happens before the database, and a malformed payload gets 400.
+  - Every verified delivery is recorded.
+  - An issue close counts only when completed or without a reason.
+  - CI from forks is ignored.
+  - The event header must be `[a-z0-9_]{1,100}`.
+  - Lengths are measured in UTF-16 units.
+  - Only the two expected `IntegrityError`s are caught.
+  - `connect-repo` also allows `_` in the owner, because Enterprise Managed User logins contain it.
+- **Discoveries:**
+  - `test_database.py` reloads the `database` module, which replaces `DatabaseConfigError` with a new class. So code must use `database.<name>` at call time, not `from database import`. This is now in CLAUDE.md §11.
+  - Don't create `ActivityEvent(repository=...)` before `begin_nested()`. The backref queues it into the flush that runs *before* the savepoint, where a duplicate can't be recovered from. Use `repository_id=`.
+  - `GET /webhooks/github` returns 404, not 405: the site-root static route answers every GET.
+  - Werkzeug's test client refuses header values containing a newline.
+  - Delivery outcomes are logged at INFO, so they show only with `flask run --debug`.
+  - GitHub's (octokit) example push payload has `repository.pushed_at` as Unix seconds. That confirms the int handling.
+- **Known limitations:**
+  - With several workflows in one repository, the last result wins `checks_state`.
+  - An out-of-order CI delivery can set `pending` after a result.
+  - There's no command to disconnect a repository; `docs/setup.md` gives the SQL.
+- **End-to-end check, done:**
+  - A signed push to `flask run` (port 5055, throwaway secret) was stored, the same delivery again was a `duplicate`, and a wrong signature got 401.
+  - A `workflow_run` set `checks_state` to `passing`.
+  - The secret and payload text weren't in the server log.
 
 ## Schema v1 (2026-12-06)
 
@@ -61,6 +93,7 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Recent decisions
 
+- **2026-12-06: push activity counts only new commits.** "N changes saved" counts commits with `distinct: true`, so merges don't count work again.
 - **2026-12-05 — MVP deadline moved to December 10, 2026**, to match the personal project plan. The critical path is the database, the webhook endpoint, Socket.IO and deployment; backfill and polish come after. The database comes before the hello-world deployment, because a static deployment wouldn't test the risky parts (the ODBC driver and WebSockets on the host).
 - **2026-12-03 — MVP scope changed (PR #1).** SQL Server, GitHub webhooks and WebSockets (Socket.IO) move into the MVP. The GitHub REST API is used only for a one-time history backfill when a repo is connected.
 - **Deferred to V1:** authentication (GitHub OAuth for developers, magic links for clients), AI-generated summaries, multi-client support, automatic webhook registration, and a reconciliation job for missed deliveries.
@@ -69,7 +102,7 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Next steps (agreed priority, 2026-12-06)
 
-1. **Webhook endpoint:** see `agent_plan.md` for the full plan, decisions, tests and links.
+1. **Webhook endpoint:** built; the user reviews it, then pushes and opens a PR into `main`. `agent_plan.md` is rewritten for the next feature.
 2. **Hosting:**
    - Choose a host (it must run the ODBC driver and support WebSockets).
    - Provision the hosted SQL Server, run `alembic upgrade head` there, and deploy.

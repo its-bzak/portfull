@@ -1,0 +1,32 @@
+{
+  "zen": "Anything added dilutes everything else.",
+  "hook_id": 9000000000555,
+  "hook": {
+    "type": "Repository",
+    "id": 9000000000555,
+    "name": "web",
+    "active": true,
+    "events": ["issues", "pull_request", "push", "workflow_run"],
+    "config": {
+      "content_type": "json",
+      "insecure_ssl": "0",
+      "url": "https://example.com/webhooks/github"
+    },
+    "created_at": "2026-12-05T10:00:00Z",
+    "updated_at": "2026-12-05T10:00:00Z"
+  },
+  "repository": {
+    "id": 9000000000101,
+    "node_id": "R_kgDOTEST0101",
+    "name": "website",
+    "full_name": "octo-org/website",
+    "private": false,
+    "owner": { "login": "octo-org", "id": 9000000000001, "type": "Organization" },
+    "html_url": "https://github.com/octo-org/website",
+    "created_at": "2026-11-20T10:00:00Z",
+    "updated_at": "2026-12-05T10:00:00Z",
+    "pushed_at": "2026-12-05T09:58:00Z",
+    "default_branch": "main"
+  },
+  "sender": { "login": "octocat", "id": 9000000000002, "type": "User" }
+}

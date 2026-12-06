@@ -6,11 +6,16 @@ This is the layout of the repository for the Portfull project. This can be refer
 portfull                            (repository root)
 ├── app                             (flask backend)
 │   ├── tests                       (pytest tests; conftest.py loads .env)
+│   │   └── payloads                (trimmed GitHub webhook payloads for tests)
 │   ├── requirements.txt
-│   ├── database.py                 (SQL Server connection)
+│   ├── database.py                 (SQL Server connection and sessions)
 │   ├── models.py                   (database tables, as SQLAlchemy models)
+│   ├── github_events.py            (webhook signatures, plain-English translation)
+│   ├── deliveries.py               (stores deliveries and their activity)
+│   ├── webhooks.py                 (POST /webhooks/github)
+│   ├── repositories.py             (connecting a GitHub repository to a project)
 │   ├── seed.py                     (Acme Bakery demo project)
-│   └── app.py                      (serves web/ at the site root)
+│   └── app.py                      (serves web/ at the site root; CLI commands)
 │
 ├── migrations                      (Alembic schema migrations)
 │   ├── versions                    (one file per migration)

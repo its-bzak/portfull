@@ -11,7 +11,7 @@
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The Flask skeleton exists; the MVP features are not built yet.
+**Current status:** MVP (in development). The schema and the webhook endpoint are built; the backfill, Socket.IO, the status page API and deployment are not yet.
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -60,12 +60,17 @@ Important architectural decisions:
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point; serves web/ at the site root; `flask seed-demo`
-│   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), check_connection()
+│   ├── app.py            # Flask entry point; serves web/ at the site root; `seed-demo`, `connect-repo`
+│   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), get_session(), check_connection()
 │   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
+│   ├── github_events.py  # Webhook signatures and event → plain-English translation (no Flask, no database)
+│   ├── deliveries.py     # record_delivery(): delivery dedup, activity storage, checks_state
+│   ├── webhooks.py       # Blueprint: POST /webhooks/github
+│   ├── repositories.py   # connect_repository() for `flask connect-repo`
 │   ├── seed.py           # Acme Bakery demo project (written progress only)
 │   ├── requirements.txt  # Python dependencies (runtime and test)
 │   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
+│       └── payloads/     # Trimmed GitHub webhook payloads (placeholder repo octo-org/website)
 ├── docs/
 │   └── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
 ├── web/                  # Frontend: static files served by Flask
@@ -111,6 +116,8 @@ alembic upgrade head                              # apply migrations
 alembic revision --autogenerate -m "add x to y"   # draft a migration; always review it
 alembic check                                     # models and database match?
 flask --app app/app.py seed-demo                  # add the Acme Bakery demo project
+flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name "Website"
+                                                  # connect a repo (--project defaults to acme-bakery)
 
 # Start development server
 flask --app app/app.py run --debug
@@ -226,7 +233,8 @@ Security:
 - **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
 - **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.
 - **SQL Server driver:** pyodbc needs the Microsoft ODBC Driver for SQL Server installed on the machine; use `NVARCHAR` for text from GitHub (names, commit messages) so non-ASCII characters survive.
-- **pyodbc only loads with an ODBC driver manager:** on macOS and Linux it needs unixODBC. So `app.py` must not import `database.py`, `models.py` or `seed.py` at module level (CLI commands import them inside the function; `test_seed.py` checks), and unit tests must never build a real `mssql+pyodbc` engine; otherwise the app and tests break for anyone without the driver.
+- **pyodbc only loads with an ODBC driver manager:** on macOS and Linux it needs unixODBC. So importing the app must not load pyodbc, and the app must start and serve the status page without `DATABASE_URL`. Importing `database`, `models` and SQLAlchemy at module level is fine: only `database.get_engine()` loads pyodbc, on its first call. `test_seed.py` checks this in a fresh interpreter. Unit tests must never build a real `mssql+pyodbc` engine; otherwise the app and tests break for anyone without the driver.
+- **Use `database.get_session()` through the module** (`import database`, then `database.get_session()`), not `from database import ...`: tests patch it with the rolled-back session (the `app_session` fixture), and `test_database.py` reloads the module, which replaces `DatabaseConfigError` with a new class.
 - **Timestamps must be timezone-aware:** `models.UtcDateTime` rejects naive datetimes and stores UTC in `DATETIMEOFFSET`. Use `datetime.now(UTC)`, never `datetime.utcnow()`.
 - **Use `Unicode()` for long text, not `UnicodeText`:** without a live connection SQLAlchemy compiles `UnicodeText` to the deprecated `NTEXT`; `Unicode()` with no length is `NVARCHAR(max)`.
 - **Adding a value to a coded column** (`models.coded`) needs a hand-written migration that drops and re-creates its `CHECK` constraint: autogenerate doesn't detect it. `test_migrations.py` fails until that migration exists.
