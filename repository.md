@@ -24,7 +24,10 @@ portfull                            (repository root)
 │   └── env.py
 │
 ├── docs
-│   └── setup.md                    (local SQL Server in Docker)
+│   ├── setup.md                    (local SQL Server in Docker)
+│   ├── deploy.md                   (hosting on Azure: deploys, migrations, secrets, costs)
+│   └── decisions                   (architecture decision records)
+│       └── 0001-host-on-azure-container-apps.md
 │
 ├── web                             (HTML5 frontend, static files)
 │   ├── index.html                  (client status page)
@@ -39,8 +42,10 @@ portfull                            (repository root)
 ├── .venv                           (python virtual environment, not committed)
 ├── .env.example
 ├── .gitignore
+├── .dockerignore                   (what the Docker image may contain)
 ├── alembic.ini                     (Alembic config)
 ├── compose.yaml                    (local SQL Server for development)
+├── Dockerfile                      (production image, run on Azure Container Apps)
 ├── pytest.ini
 ├── CLAUDE.md                       (project rules for Claude Code)
 ├── agent_plan.md                   (scope of the feature in progress)
@@ -49,4 +54,4 @@ portfull                            (repository root)
 └── README.md
 ```
 
-Planned: `docs/architecture.md` and `docs/decisions/` (decision records).
+Planned: `docs/architecture.md`.

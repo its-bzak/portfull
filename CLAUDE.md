@@ -11,7 +11,7 @@
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The schema, the webhook endpoint and the status page API are built, and the page shows real data from SQL Server; the backfill, Socket.IO and deployment (decided: Azure App Service + Azure SQL Database) are not yet.
+**Current status:** MVP (in development). The schema, the webhook endpoint and the status page API are built, and the page shows real data from SQL Server. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The backfill and Socket.IO are not built yet.
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -22,12 +22,12 @@
 
 - **Language:** Python 3 (backend), JavaScript (frontend)
 - **Frontend:** Plain HTML, CSS and JavaScript in `web/`, with the Socket.IO client for live updates. No frontend framework.
-- **Backend:** Flask, Flask-SocketIO
-- **Database:** Microsoft SQL Server (local instance in Docker; hosted instance for the demo)
+- **Backend:** Flask, Flask-SocketIO; gunicorn (one worker) in the production image
+- **Database:** Microsoft SQL Server (local instance in Docker; Azure SQL Database for the hosted demo)
 - **ORM:** SQLAlchemy, with Alembic for migrations (SQL Server driver: pyodbc + Microsoft ODBC Driver for SQL Server)
 - **Package manager:** pip with a virtual environment (`.venv`)
 - **Testing:** pytest
-- **Infrastructure:** Docker for local SQL Server; a tunnel to forward GitHub webhooks to a local server; GitHub Actions CI planned for V1
+- **Infrastructure:** Docker for local SQL Server and for the app's production image (`Dockerfile`); Azure Container Apps runs that image, pulled from GHCR (`docs/deploy.md`); a tunnel to forward GitHub webhooks to a local server; GitHub Actions CI planned for V1
 
 Use the existing technology stack unless explicitly instructed otherwise.
 Do not introduce new dependencies without evaluating whether they are necessary.
@@ -74,7 +74,9 @@ portfull/
 │   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
 │       └── payloads/     # Trimmed GitHub webhook payloads (placeholder repo octo-org/website)
 ├── docs/
-│   └── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
+│   ├── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
+│   ├── deploy.md         # Azure: deploy, roll back, migrations, secrets, logs, costs, first-time setup
+│   └── decisions/        # Architecture decision records (0001: hosting on Azure Container Apps)
 ├── web/                  # Frontend: static files served by Flask
 │   ├── index.html        # Client status page markup
 │   ├── index.js          # Entry module: reads the slug, picks real data, sample data or an error state
@@ -87,6 +89,8 @@ portfull/
 ├── migrations/           # Alembic: env.py (reads DATABASE_URL via database.py), versions/
 ├── alembic.ini           # Alembic config; no database URL in it
 ├── compose.yaml          # Local SQL Server 2022 + one-shot create-database step
+├── Dockerfile            # Production image: Python, ODBC Driver 18, gunicorn on port 8000, non-root
+├── .dockerignore         # Allow-list: only app/ (without tests) and web/; never .env
 ├── pytest.ini            # Test paths; puts app/ on sys.path; `database` marker
 ├── .env.example          # Required environment variables (no real values)
 ├── repository.md         # Repository layout notes
@@ -96,7 +100,7 @@ portfull/
 └── session_memory.md     # Current development context between sessions
 ```
 
-Planned, not yet created: `docs/architecture.md`, `docs/decisions/` (ADRs).
+Planned, not yet created: `docs/architecture.md`.
 
 Important files:
 - `app/app.py` - Flask application entry point
@@ -128,7 +132,15 @@ flask --app app/app.py run --debug
 #  so WebSocket connections work.)
 
 # Build
-# Not applicable (no build step; the frontend is static files)
+# No build step for the frontend (static files). The Docker image is for deployment:
+docker build -t portfull .
+docker run --rm -p 127.0.0.1:8000:8000 portfull   # http://127.0.0.1:8000; sample data without DATABASE_URL
+
+# Deploy to Azure (details in docs/deploy.md). Tag with the commit's short SHA, never latest.
+docker build -t ghcr.io/its-bzak/portfull:<sha> .
+docker push ghcr.io/its-bzak/portfull:<sha>
+az containerapp update -n portfull -g portfull-rg --image ghcr.io/its-bzak/portfull:<sha>
+dotenv -f .env.azure run -- alembic upgrade head  # hosted migrations: before the deploy, with a firewall rule for your IP
 
 # Run tests
 pytest            # from the repo root; config in pytest.ini
@@ -232,7 +244,7 @@ Security:
 
 - **Virtual environment:** it belongs at the repo root as `.venv/` (gitignored). An older `app/venv/` may exist locally; it is unused and can be deleted.
 - **The frontend needs a server:** `web/` uses ES modules, which browsers won't load from `file://`. View the page through Flask. Module scripts must be served as `text/javascript`; on Windows the registry can map `.js` to `text/plain`, so `app/tests/test_routes.py` guards the MIME type.
-- **Sample data only for the API's own "no database" answer:** the page shows `demo-data.js` only for a 503 with `code: "database_not_configured"`. Hosts such as Azure App Service answer 503 themselves while the app is down, and every other failure must show the error state: a client must never see sample data as their project. Static paths in `index.html` stay absolute (`/index.js`), because the page is served at `/projects/<slug>`.
+- **Sample data only for the API's own "no database" answer:** the page shows `demo-data.js` only for a 503 with `code: "database_not_configured"`. A host's proxy can answer 503 itself while the app is down or starting, and every other failure must show the error state: a client must never see sample data as their project. Static paths in `index.html` stay absolute (`/index.js`), because the page is served at `/projects/<slug>`.
 - **Webhook signatures** must be computed over the raw body (`request.get_data()`), not re-serialized JSON, or verification fails.
 - **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
 - **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.
@@ -248,13 +260,22 @@ Security:
 - **`docker compose up -d --wait` exits with 1** because the one-shot `create-database` service exits. Use `docker compose up -d`, then `docker compose ps -a`.
 - **Never put `DATABASE_URL` in logs or error messages:** it contains the password.
 - **Local webhooks** need a tunnel so GitHub can reach the local server; the tunnel URL changes between sessions on most free tunnels, so the webhook URL on the demo repos may need updating.
+- **Production runs exactly one replica with one gunicorn worker:** Flask-SocketIO can't share connections across processes. Don't raise Container Apps' max replicas or gunicorn's `--workers` without adding a Socket.IO message queue.
+- **No `.env` in the image:** production configuration comes from Container Apps secrets, read as environment variables. `.dockerignore` is an allow-list, and `test_container.py` checks it. A changed secret is read only after the revision restarts.
+- **The hosted app's database login can't change the schema:**
+  - Run migrations from your machine with the admin login in `.env.azure` (`dotenv -f .env.azure run -- alembic upgrade head`), before deploying the code that needs them.
+  - Keep migrations compatible with the code already running: the old revision serves until the new one is ready.
+  - Azure SQL's firewall admits only Azure services. Add your IP for the session, then remove it.
+- **`.env.azure` holds the production secrets** (gitignored by `.env.*`). Inspect it by names and lengths only, never values.
+- **`az` on Windows is a `.cmd` file:** cmd.exe interprets `&` (in every database URL) and parentheses in its arguments, and values typed on a command line stay in shell history. Pass secrets as `"@file"` (quoted, for PowerShell) and delete the file.
 
 ## 12. Documentation
 
-Additional documentation (planned; create these as the MVP is built):
-- `docs/architecture.md` - Architecture details
+Additional documentation:
+- `docs/architecture.md` - Architecture details. Planned.
 - `docs/setup.md` - Environment setup (Docker SQL Server, ODBC driver; tunnel to come). Created.
-- `docs/decisions/` - Architecture decision records
+- `docs/deploy.md` - Hosting on Azure: deploys, migrations, secrets, logs, costs. Created.
+- `docs/decisions/` - Architecture decision records. Created; `0001` is hosting.
 
 Until then, `README.md` is the source of truth for scope, architecture and trade-offs.
 

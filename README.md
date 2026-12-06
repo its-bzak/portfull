@@ -8,6 +8,8 @@ The goal is to bridge the gap between how developers track their work and how cl
 Project structure can be found in: [repository.md](repository.md).
 
 > **Status:** In development. MVP target: December 10, 2026, V1: December 31, 2026.
+>
+> **Demo:** [the Acme Bakery status page](https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io), hosted on Azure. Its activity feed fills up once the demo repositories are connected.
 
 ---
 
@@ -118,7 +120,8 @@ GitHub ──webhooks──► Flask Backend ◄──reconciliation job── G
 | ORM and migrations | SQLAlchemy, Alembic | SQLAlchemy, Alembic |
 | Authentication | None for public demo | GitHub OAuth + Magic Links |
 | Testing | pytest for webhook handling and models | Expanded pytest coverage |
-| CI/CD | Deployment setup | GitHub Actions |
+| Hosting | Docker image on Azure Container Apps, Azure SQL Database | Azure Container Apps, Azure SQL Database |
+| CI/CD | Manual deploys of commit-tagged images | GitHub Actions |
 
 ---
 
@@ -137,6 +140,8 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 | Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
 | Frontend serving | Flask serves the static files in `web/` | One origin for the page, the API and Socket.IO; no frontend build step |
 | Running without a database | The page shows labelled sample data, only when the API says no database is configured | Anyone can run the page with no Docker or accounts; every other failure shows an error, so a client never sees made-up progress as theirs |
+| Hosting | Azure Container Apps, one always-on replica, plus Azure SQL Database Basic | The same Docker image as locally, with the ODBC driver; HTTPS and WebSockets included; no cold start to miss a webhook; about $10 a month ([ADR 0001](docs/decisions/0001-host-on-azure-container-apps.md)) |
+| Database access in production | The app's login can read and write rows only; migrations run separately with the admin login | A compromised app can't change or drop the schema |
 | Authentication | Public demo without login | Interviewers and visitors can explore immediately |
 | Project progress | Manually maintained notes | Separates client-facing communication from raw technical activity |
 | Summaries | Manual for now, AI later | The client view works without AI; generated summaries are an enhancement, not a dependency |
@@ -159,6 +164,14 @@ A live dashboard is the product, and polling would only approximate it while bur
 
 Recovering events that were never delivered (for example, during downtime) is deferred to V1's reconciliation job.
 
+**Why Azure Container Apps?**
+
+The host had to run a Docker image, because the app needs Microsoft's ODBC driver. It had to keep one process always running, so that webhooks get a fast answer and Socket.IO has a single place to hold connections. And it had to stay cheap, since this is a portfolio project.
+
+App Service was the first choice, but this Azure free trial has no App Service quota and can't request any. Container Apps runs the same image with one replica at 0.25 vCPU for about $5 a month, plus about $5 for Azure SQL Basic.
+
+The trade-off is the database firewall. Container Apps' outbound addresses can change, so Azure SQL admits Azure services in general, not only this app. The data is protected by TLS, a long random password, and an app login that can't change the schema. A private endpoint would close that gap in V1. The full reasoning is in [ADR 0001](docs/decisions/0001-host-on-azure-container-apps.md), and operations are in [docs/deploy.md](docs/deploy.md).
+
 **Why no authentication in the MVP?**
 
 The initial goal is to demonstrate the client experience, not build an account-management system. A public demo removes friction for interviewers and potential users. In the MVP, webhooks are registered manually on the demo repositories. Authentication arrives in V1 to support multiple clients and developers with a multi-tenant architecture.
@@ -175,9 +188,9 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 
 - [x] Write initial project specification and architecture decision record
 - [x] Set up Flask application skeleton
-- [ ] Deploy a working hello-world application
+- [x] Deploy a working hello-world application
 - [x] Run SQL Server locally in Docker
-- [ ] Provision a hosted SQL Server instance
+- [x] Provision a hosted SQL Server instance
 - [x] Create database models and the first Alembic migration
 - [x] Build the webhook endpoint with signature verification and delivery deduplication
 - [ ] Backfill repository history through the GitHub REST API
@@ -204,7 +217,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 
 ## Running locally
 
-There's no hosted demo yet; it's planned for the MVP. The quickest way to look at Portfull is to run it locally. It takes a couple of minutes and needs no database, Docker or accounts, and the page shows sample data for the Acme Bakery demo.
+The hosted demo is linked at the top of this page. Running Portfull yourself takes a couple of minutes and needs no database, Docker or accounts; the page then shows sample data for the Acme Bakery demo.
 
 **Prerequisites:** Git and Python 3.11 or newer.
 
@@ -254,6 +267,8 @@ Portfull uses environment variables, which `flask run` and the tests load from a
 | `DATABASE_URL` | SQLAlchemy URL for SQL Server (see [docs/setup.md](docs/setup.md)) |
 | `MSSQL_SA_PASSWORD` | Password for the local SQL Server container's `sa` login (Docker Compose) |
 | `SECRET_KEY` | Flask application secret |
+
+In production, the same variables come from Azure Container Apps secrets, not a `.env` file, which never goes into the Docker image. See [docs/deploy.md](docs/deploy.md).
 
 Additional configuration will be documented as authentication is introduced in V1.
 

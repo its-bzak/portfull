@@ -13,20 +13,34 @@ Current development context for Portfull. Verify against the codebase and Git st
   - The webhook plan (PR #5, `6fb8b5e`).
   - The webhook endpoint (PR #6, `f8cf34b`). See "Webhook endpoint" below.
   - Then the user's follow-up `19d77bb`, "fix: updated .env.example", merged as `744ff92`. It removed the placeholder secrets and renamed the URL placeholder to `<MSSQL_SA_PASSWORD>`.
-- **`.env.example` (`af2dea3`, on `feature/status-page-api`):** every variable is listed again, with **empty** values, never placeholders. The user asked for this fix on 2026-12-06.
+  - The status page API (PR #7, `1d066ed`), including the `.env.example` fix: every variable listed, with **empty** values, never placeholders.
 - **Branches:**
-  - `main`, and `feature/status-page-api`, which was created from `744ff92`.
-  - The merged feature branches were deleted on 2026-12-06.
+  - `main` at `1d066ed`. The local `main` was fast-forwarded to `origin/main`.
+  - `feature/azure-hosting`: the current feature, **not pushed yet**. `origin/main` is merged into it (`d4e77a8`).
+  - `feature/status-page-api` is merged and can be deleted, locally and on origin.
   - `gh` isn't installed, so PRs are opened from a prefilled compare link.
-- **Status page API: done on `feature/status-page-api`, pushed to origin on 2026-12-06.** The PR into `main` isn't opened yet. Compare link: https://github.com/its-bzak/portfull/pull/new/feature/status-page-api. See "Status page API" below.
-- **Current feature: hosting on Azure, planned in `agent_plan.md` on `feature/azure-hosting`** (branched from `a50d0d1`). The user confirmed all seven decisions on 2026-12-06: GHCR, two SQL logins, migrations from the dev machine, a firewall limited to outbound IPs, manual SHA-tagged deploys and the unique hostname. The region moved from East US 2 to **Central US**, because the free trial can't create Azure SQL in East US or East US 2.
-  - **Done:** the container image (`acaa627`) and Azure SQL: `portfull-rg`, server `portfull-sql-m878gr`, and database `portfull` on Basic, migrated and seeded, with the `portfull_app` login. See the `agent_plan.md` slice results.
-  - **`.env.azure`** (gitignored) holds the admin `DATABASE_URL` and `APP_DATABASE_URL`.
-  - **A firewall rule `dev-machine`** allows the user's IP. Remove it after slice 4.
-  - **Next:** slice 4, App Service.
-- **Hosting is decided (2026-12-06): option A.** That's Azure App Service, B1 Linux running a container, plus Azure SQL Database Basic. It's the next feature after the API, with the first ADR. See "Hosting options".
+- **Current feature: hosting on Azure, on `feature/azure-hosting`. Done and verified on 2026-12-06; the docs are committed, and the branch waits for the user to push it and open the PR.**
+  - **Live:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
+  - **Azure Container Apps, not App Service:**
+    - The free trial has App Service quota 0 for every tier, it can't request more, and it can't be upgraded until its first billing cycle ends.
+    - The user chose Container Apps on 2026-12-06 and asked to keep costs minimal, because this is a résumé project with no revenue.
+    - Details in `docs/decisions/0001-host-on-azure-container-apps.md`.
+  - **Resources, all in `portfull-rg`, Central US:**
+    - environment `portfull-env`: workload profiles, Consumption only;
+    - app `portfull`: image `ghcr.io/its-bzak/portfull:4f2e253`, 0.25 vCPU, 0.5 GiB, min = max = 1 replica;
+    - Log Analytics `portfull-logs`: 30 days, a 0.1 GB daily cap;
+    - the Azure SQL server and database `portfull` (Basic), migrated and seeded, with the `portfull_app` login.
+  - **About $10 a month.** The budget alert is $30 a month, at the billing-account scope.
+  - **Azure SQL firewall:** only `AllowAllWindowsAzureIps`. `dev-machine` was removed; add it again for migrations, as in `docs/deploy.md`.
+  - **`.env.azure`** (gitignored) holds the admin `DATABASE_URL`, `APP_DATABASE_URL`, `APP_GITHUB_WEBHOOK_SECRET` and `APP_SECRET_KEY`. The app's secrets hold the `APP_` values.
+  - **The user must:**
+    - upgrade the trial to pay-as-you-go after its first billing cycle, about **2027-01-05**, or the demo goes offline;
+    - copy `.env.azure` into a password manager.
+
+    `.env` and `.env.azure` sync to OneDrive with the repo.
+  - **The SQL server's name is in committed `agent_plan.md` text** (slice 3 results and the URL format), but not in `docs/`. That's low risk with 32-character passwords. The user may want to redact it before pushing.
 - **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: both end-to-end checks removed their test rows.
-- **Tests:** 252 passed with SQL Server running. With `DATABASE_URL` blank, 198 pass and 54 are skipped.
+- **Tests (2026-12-06, `feature/azure-hosting`):** 268 passed with SQL Server running. With `DATABASE_URL` blank, 214 pass and 54 are skipped.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
 - **This machine:**
   - Docker Desktop 4.101.0 is installed per user, in `AppData\Local\Programs\DockerDesktop`.
@@ -35,10 +49,12 @@ Current development context for Portfull. Verify against the codebase and Git st
 - **`app/requirements.txt`** pins Flask 3.1.3, SQLAlchemy 2.1.10, pyodbc 5.5.0, alembic 1.20.1, python-dotenv 1.2.4 and pytest 9.2.0. Python 3.11+ is required.
 - **`web/`** is the client status page, at `/projects/<slug>`. It loads the project from `GET /api/projects/<slug>` through `web/api.js`, and shows `demo-data.js` only when the API says no database is configured. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
 - **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
-- **Not built yet:** the backfill and Socket.IO. Nothing is deployed.
+- **Not built yet:** the backfill and Socket.IO.
 - **The user's `.env`** has `DATABASE_URL` and `MSSQL_SA_PASSWORD` set, but no `GITHUB_WEBHOOK_SECRET`. Until it's set, the webhook endpoint answers 500 locally, by design. This was checked with lengths and booleans only.
 
 ## Hosting options (presented 2026-12-06; the user chose A, all Azure)
+
+Outcome: A's App Service was blocked by the free trial's quota, so the app runs on Azure Container Apps (see `docs/decisions/0001-host-on-azure-container-apps.md`).
 
 - **Requirements:**
   - The ODBC Driver 18, so a Docker image is needed. It isn't in App Service's built-in Python image.
@@ -76,7 +92,7 @@ Current development context for Portfull. Verify against the codebase and Git st
   - Headless Chrome over the DevTools protocol, using Node 22's built-in WebSocket with no dependencies. The script was in the session scratchpad, not the repo.
   - A stub server faked a host's 503 and broken responses.
 - **Known gaps:**
-  - A database outage shows "Loading project…" for about 16 s (the ODBC login timeout) before the error. Revisit with hosting.
+  - A database outage shows "Loading project…" for about 16 s (the ODBC login timeout) before the error. Still open after hosting.
   - The footer's "updates automatically" is only true once Socket.IO exists.
 - **Lesson:** `load_dotenv()` with no path searches from the calling script's folder, not the working directory. A script outside the repo must pass `.env`'s path.
 
@@ -149,6 +165,29 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Recent decisions
 
+- **2026-12-06: hosting on Azure Container Apps** (`docs/decisions/0001-host-on-azure-container-apps.md`, `docs/deploy.md`).
+  - **Confirmed by the user:**
+    - Central US;
+    - GHCR, public, with SHA tags;
+    - two SQL logins, with migrations from the dev machine;
+    - one replica, never zero;
+    - SQL firewall "Allow Azure services";
+    - Log Analytics with a cap;
+    - minimal cost.
+  - **Claude's calls:**
+    - a named Log Analytics workspace, not an auto-created one;
+    - a workload-profiles environment, with Consumption only;
+    - secrets set through a temporary YAML file.
+  - **Correction:** an environment's virtual network is fixed when it's created, so a private endpoint or NAT gateway later means recreating the environment, and a new URL.
+  - **Verified over HTTPS:**
+    - the redirect, and the demo from Azure SQL in Chrome at 1280 and 390 px;
+    - a signed ping got 200, and a wrong signature got 401;
+    - no secrets in the logs or in `~/.azure`.
+  - **Learned:**
+    - `az containerapp secret set --secrets "@file"` works, and drops a trailing newline;
+    - `az monitor log-analytics query` needs an extension, so use `az rest` against `api.loganalytics.io`;
+    - system logs only come with `--format json`;
+    - `curl.exe` isn't on the PATH of Claude's PowerShell here, so use Python's urllib.
 - **2026-12-06: push activity counts only new commits.** "N changes saved" counts commits with `distinct: true`, so merges don't count work again.
 - **2026-12-05 — MVP deadline moved to December 10, 2026**, to match the personal project plan. The critical path is the database, the webhook endpoint, Socket.IO and deployment; backfill and polish come after. The database comes before the hello-world deployment, because a static deployment wouldn't test the risky parts (the ODBC driver and WebSockets on the host).
 - **2026-12-03 — MVP scope changed (PR #1).** SQL Server, GitHub webhooks and WebSockets (Socket.IO) move into the MVP. The GitHub REST API is used only for a one-time history backfill when a repo is connected.
@@ -158,20 +197,20 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Next steps (agreed priority, 2026-12-06)
 
-1. **Status page API:** pushed; the user opens and merges the PR into `main`.
-2. **Hosting (option A, all Azure):**
-   - Write a Dockerfile.
-   - Provision App Service B1 and Azure SQL Basic, run `alembic upgrade head` there, and deploy.
-   - Record the decision as the first ADR.
-3. **Socket.IO** live feed.
-4. **Demo repositories:**
-   - Register webhooks on the demo repositories, pointing at the deployed URL.
-   - Connect the repositories (with their GitHub IDs) and backfill their history.
-5. **README** screenshot, demo link and motivation.
+1. **Hosting:** done. The user pushes `feature/azure-hosting` and opens the PR into `main`.
+2. **Socket.IO** live feed.
+   - Revisit gunicorn's thread count and `simple-websocket`.
+   - Deploy a new SHA-tagged image, as in `docs/deploy.md`.
+3. **Demo repositories:**
+   - Register webhooks on the demo repositories, pointing at `https://<app host>/webhooks/github`, with `APP_GITHUB_WEBHOOK_SECRET`.
+   - Connect the repositories (with their GitHub IDs) through `dotenv -f .env.azure run -- flask ... connect-repo`, with a temporary firewall rule.
+   - Backfill their history.
+4. **README** screenshot and motivation. The demo link is in.
 
 ## Open questions
 
-- **Tunnel:** if the app is deployed before the demo repositories are set up, their webhooks can point at the deployed URL. A tunnel is then only needed for local development, and isn't on the MVP's critical path.
+- **Tunnel:** settled. The demo repositories' webhooks point at the deployed URL, so a tunnel is only for local development and isn't on the MVP's critical path.
+- **Private endpoint for SQL in V1:** it needs the Container Apps environment recreated in a virtual network, which changes the default URL. Do it before the demo webhooks are registered, or put a custom domain in front.
 
 ## Housekeeping found
 

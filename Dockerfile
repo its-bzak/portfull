@@ -1,12 +1,11 @@
-# The Portfull web app as it runs on Azure App Service (see agent_plan.md;
-# docs/deploy.md once written). Local development doesn't need this image:
-# `flask run` is enough.
+# The Portfull web app as it runs on Azure Container Apps (docs/deploy.md).
+# Local development doesn't need this image: `flask run` is enough.
 #
 #   docker build -t portfull .
 #   docker run --rm -p 127.0.0.1:8000:8000 portfull       then open http://127.0.0.1:8000
 #
-# Configuration comes only from environment variables (App Service app
-# settings); no .env file is in the image.
+# Configuration comes only from environment variables (Container Apps
+# secrets in production); no .env file is in the image.
 
 # Debian 13 (trixie): Microsoft's ODBC driver supports it, and pyodbc needs
 # that driver to reach SQL Server. Same Python version as the dev .venv.
@@ -31,7 +30,7 @@ RUN set -eux; \
     apt-get purge -y --auto-remove curl; \
     rm -rf /var/lib/apt/lists/*
 
-# Logs reach App Service's log stream as they're written.
+# Logs reach the Container Apps log stream as they're written.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -43,7 +42,7 @@ COPY app/requirements.txt app/requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore -r app/requirements.txt
 
 # Only the app and the frontend. Migrations run from the developer's machine
-# (agent_plan.md, decision 4), and .dockerignore keeps everything else out.
+# (docs/deploy.md), and .dockerignore keeps everything else out.
 COPY app/ app/
 COPY web/ web/
 
@@ -51,7 +50,7 @@ COPY web/ web/
 RUN useradd --no-create-home --shell /usr/sbin/nologin --uid 10001 portfull
 USER portfull
 
-# App Service sends traffic to the port in its WEBSITES_PORT setting.
+# Container Apps' ingress sends traffic here (its target port).
 EXPOSE 8000
 
 # One worker: Flask-SocketIO can't share connections across workers, so it

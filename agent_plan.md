@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** Host Portfull on Azure: the app in a container on Azure Container Apps, the database on Azure SQL Database
 **Branch:** `feature/azure-hosting`, created from `feature/status-page-api` at `a50d0d1`, because it deploys that work. Merge `main` into it once the status page API PR is merged.
-**Status:** Decisions confirmed by the user on 2026-12-06. Slices 2–5 are done: the app is live at https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io. Slice 6 (docs) is next.
+**Status:** Decisions confirmed by the user on 2026-12-06. All slices are done: the app is live at https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io, and `docs/deploy.md` and ADR 0001 describe it. Next: the user pushes the branch and opens the PR into `main`.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -81,7 +81,7 @@ These are settled; implement them as written.
 5. **Migrations and CLI commands run from your machine,** before any deploy that needs them. The app login then needs no schema rights, and a failed migration can't stop the container from starting.
 6. **Network: Azure SQL allows Azure services,** the `0.0.0.0` rule, plus your IP only while you work.
    - Container Apps' outbound IP addresses "might change over time" (Microsoft's wording), so a firewall rule for the app's own addresses wouldn't last.
-   - A fixed address needs a NAT gateway, about $35 a month. A private endpoint costs about $8 a month and an hour or two of setup. Both are out of scope for the MVP; the private endpoint is the V1 candidate.
+   - A fixed address needs a NAT gateway, about $35 a month. A private endpoint costs about $8 a month. Both need the environment in a virtual network, which is fixed when an environment is created, so either means recreating the environment and a new default URL. Both are out of scope for the MVP; the private endpoint is the V1 candidate.
    - What still protects the database: TLS, a 32-character password, and an app login that can't change the schema.
 7. **Secrets: Container Apps secrets.** The environment variables `DATABASE_URL`, `GITHUB_WEBHOOK_SECRET` and `SECRET_KEY` reference them with `secretref:`.
    - Claude sets them from `.env.azure` through a temporary YAML file that's deleted afterwards. No value is typed or printed.
@@ -143,8 +143,8 @@ These are settled; implement them as written.
 - [x] The container logs show requests and no secrets.
 - [x] Azure SQL's firewall holds only the Azure-services rule; `dev-machine` is removed.
 - [x] A budget alert exists.
-- [ ] `pytest` passes, both with and without the local database.
-- [ ] The docs from slice 6 are written.
+- [x] `pytest` passes, both with and without the local database: 268 passed with SQL Server; 214 passed and 54 skipped with `DATABASE_URL` blank (2026-12-06).
+- [x] The docs from slice 6 are written.
 
 ## Slice 2 results (2026-12-06)
 
