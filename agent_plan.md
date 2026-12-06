@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** GitHub webhook endpoint: signature verification, delivery deduplication and plain-English activity
 **Branch:** `feature/webhook-endpoint` (created from `main` at `d7c5fd4`)
-**Status:** Planned, and the four decisions below are made. Implementation not started; this plan is slice 1.
+**Status:** In progress. Slice 1 (this plan) was merged in PR #5; implementation continues on the same branch, fast-forwarded to `main`.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -43,6 +43,26 @@ These are settled; implement them as written.
 4. **No real GitHub deliveries in this feature.**
    - Verify with signed requests instead: in tests, and against the local server (`flask run` plus a signed `curl` or a small Python script).
    - The tunnel choice, and registering webhooks on the demo repositories, belong to the demo-repositories task.
+5. **"N changes saved" counts only new commits** (decided 2026-12-06, at the start of implementation).
+   - Count the commits with `distinct: true`. When a branch is merged, its commits are listed again with `distinct: false`, and the client has already seen that work.
+   - If the field is missing, count every commit.
+   - A push with no new commits, such as a fast-forward of `main`, is ignored.
+
+### Refinements made while planning the implementation (2026-12-06)
+
+These fill gaps in the plan below. The user approved them with the implementation plan.
+
+- **Translate before the database.** The route calls the pure `translate_event()` first, and `record_delivery()` receives the translation, not the payload. A malformed payload never reaches SQL Server.
+- **Malformed payloads:** a signed payload that lacks a field its event always has raises `PayloadError`. The route answers 400 `{"error": "unexpected payload: …"}`, and nothing is stored.
+- **Every verified delivery is recorded**, `ping` and unsupported actions included, so deduplication has one rule.
+- **Issue closes count only when `state_reason` is missing, null or `completed`.** `not_planned`, `duplicate` and any later reason are ignored.
+- **CI from forks:** a `workflow_run` whose `head_repository.id` isn't the repository's own is ignored. Otherwise a fork's pull request from its own `main` would pass the default-branch check.
+- **`X-GitHub-Event`** must be 1–100 characters of `a-z`, `0-9` and `_` (the column is 100 wide, and the value is logged); otherwise 400.
+- **Push `source_key`:** when `push:<ref>:<after>` would be over 200 characters, the ref is replaced by the first 16 hex characters of its SHA-256.
+- **Lengths are UTF-16 code units,** as SQL Server counts `NVARCHAR(n)`: titles are cut without splitting an emoji.
+- **Only expected `IntegrityError`s are caught:** those that name `pk_webhook_deliveries` or `uq_activity_events_repository_id_source_key`. Any other is raised.
+- **Sessions:** `database.get_session()` returns a session with `expire_on_commit=False`, so the stored events stay readable after the commit. The route and the CLI commit with `session.commit()`, not `session.begin()`, so tests can hand them the rolled-back `session` fixture.
+- **Known limitations:** with several workflows in one repository, the last result to arrive sets `checks_state`. A CI delivery that arrives out of order can set `pending` after a result.
 
 ## Request handling
 
@@ -88,7 +108,7 @@ These are pure functions: a payload in, activity out, with no Flask and no datab
 
 | GitHub event and action | `kind` | Title | `occurred_at` | `source_key` |
 |---|---|---|---|---|
-| `push` with commits | `work_saved` | `1 change saved` / `N changes saved` | See "Push time" | `push:<ref>:<after>` |
+| `push` with new commits (decision 5) | `work_saved` | `1 change saved` / `N changes saved` | See "Push time" | `push:<ref>:<after>` |
 | `pull_request` `opened`, not a draft | `review_started` | `Ready for review: <PR title>` | `pull_request.created_at` | `pull_request:<number>:review_started` |
 | `pull_request` `ready_for_review` | `review_started` | Same | `pull_request.updated_at` | Same as the row above, so it's stored once |
 | `pull_request` `closed` with `merged: true` | `feature_finished` | `Finished and added: <PR title>` | `pull_request.merged_at` | `pull_request:<number>:merged` |
@@ -113,15 +133,15 @@ Notes:
   - Use `repository.pushed_at`. GitHub's docs don't state its type; it has historically been a Unix timestamp (seconds) in push payloads, unlike other events.
   - Accept either an integer or an ISO 8601 string. If it's missing or neither, use the time the delivery was received. Test all three cases.
   - Don't use commit timestamps: they carry the author's local offset and can be much older than the push.
-- **Issues closed as not planned:** skip these when `issue.state_reason == "not_planned"`. If the field is missing, treat the close as resolved; the events page doesn't document `state_reason`. Test both cases.
+- **Issues closed as not planned:** skip these when `issue.state_reason == "not_planned"`, and also for `duplicate` or any other reason except `completed` (see the refinements). If the field is missing, treat the close as resolved; the events page doesn't document `state_reason`. Test both cases.
 - **The issue `source_key` includes `closed_at`,** so an issue that's closed, reopened and closed again records both closes.
 - **Timestamps:** GitHub's ISO 8601 times (`"2026-12-05T14:30:00Z"`) parse with `datetime.fromisoformat()`, which accepts the `Z` from Python 3.11. `UtcDateTime` then stores them in UTC.
 - **Titles are untrusted text:** store them as they are, cut to the column's 500 characters. The page writes them with `textContent` (CLAUDE.md §6).
 
 ## Suggested modules
 
-- **`app/github_events.py`:** everything about GitHub's webhook format, with no Flask and no database. `verify_signature(secret, body, header) -> bool` and `translate_event(event, payload) -> outcome`. The outcome is the activity to store and/or a `checks_state` change, or a reason to ignore the delivery.
-- **`app/deliveries.py`:** `record_delivery(session, delivery_id, event, payload)`. It runs request-handling steps 4 to 6 in the caller's transaction and returns what it stored.
+- **`app/github_events.py`:** everything about GitHub's webhook format, with no Flask and no database. `verify_signature(secret, body, header) -> bool` and `translate_event(event, payload, received_at) -> Translation`. The translation is the activity to store and/or a `checks_state` change, or a reason to ignore the delivery.
+- **`app/deliveries.py`:** `record_delivery(session, delivery_id, event, translation)`. It runs request-handling steps 4 to 6 in the caller's transaction and returns what it stored.
 - **`app/webhooks.py`:** a Flask blueprint with a thin `POST /webhooks/github` route. It handles the secret, signature and headers, opens the session, and maps outcomes to the responses above. Register it in `app/app.py` and set `MAX_CONTENT_LENGTH` there.
 - **`database.get_session()`** (optional): a helper the route uses, so tests can substitute their rolled-back session.
 

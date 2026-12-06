@@ -1,0 +1,542 @@
+"""Tests for github_events.py: signature verification and event translation.
+
+No Flask and no database. Payloads come from app/tests/payloads/; each test
+changes its own copy to make a variant (a draft, an unmerged close, ...).
+"""
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+import models
+from github_events import (
+    CHECKS_FAILED_TITLE,
+    CHECKS_PASSED_TITLE,
+    SOURCE_KEY_MAX_LENGTH,
+    TITLE_MAX_LENGTH,
+    PayloadError,
+    translate_event,
+    verify_signature,
+)
+
+LoadPayload = Callable[[str], dict[str, Any]]
+
+REPOSITORY_ID = 9_000_000_000_101  # the placeholder repository in every payload
+RECEIVED_AT = datetime(2026, 12, 5, 14, 31, tzinfo=UTC)
+PUSH_AFTER = "a10867b14bb761a232cd80139fbd4c0d33264240"
+DELETE = object()  # set_path() value that removes the field
+
+
+def set_path(payload: dict[str, Any], path: str, value: object) -> dict[str, Any]:
+    """Set (or, with DELETE, remove) the field at a dotted path; returns the payload."""
+    *parents, last = path.split(".")
+    target = payload
+    for key in parents:
+        target = target[key]
+    if value is DELETE:
+        del target[last]
+    else:
+        target[last] = value
+    return payload
+
+
+def utf16_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+# ---------------------------------------------------------------- signatures
+
+
+class TestVerifySignature:
+    # GitHub's published example, from "Validating webhook deliveries".
+    SECRET = "It's a Secret to Everybody"
+    BODY = b"Hello, World!"
+    SIGNATURE = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+
+    def test_accepts_githubs_published_example(self) -> None:
+        assert verify_signature(self.SECRET, self.BODY, self.SIGNATURE) is True
+
+    def test_rejects_a_missing_header(self) -> None:
+        assert verify_signature(self.SECRET, self.BODY, None) is False
+
+    def test_rejects_an_empty_header(self) -> None:
+        assert verify_signature(self.SECRET, self.BODY, "") is False
+
+    def test_rejects_the_sha1_prefix(self) -> None:
+        sha1_style = self.SIGNATURE.replace("sha256=", "sha1=")
+
+        assert verify_signature(self.SECRET, self.BODY, sha1_style) is False
+
+    def test_rejects_the_digest_without_its_prefix(self) -> None:
+        assert verify_signature(self.SECRET, self.BODY, self.SIGNATURE.removeprefix("sha256=")) is False
+
+    def test_rejects_a_wrong_secret(self) -> None:
+        assert verify_signature("It's a Secret to Nobody", self.BODY, self.SIGNATURE) is False
+
+    def test_rejects_a_changed_body(self) -> None:
+        assert verify_signature(self.SECRET, b"Hello, World?", self.SIGNATURE) is False
+
+    def test_rejects_a_non_ascii_header_without_raising(self) -> None:
+        # hmac.compare_digest raises TypeError for non-ASCII str values.
+        assert verify_signature(self.SECRET, self.BODY, "sha256=757107ea0eb2509fc211221cce984b8é") is False
+
+    def test_refuses_to_verify_with_an_empty_secret(self) -> None:
+        with pytest.raises(ValueError, match="secret is empty"):
+            verify_signature("", self.BODY, self.SIGNATURE)
+
+
+# ---------------------------------------------------------------------- push
+
+
+def test_push_with_new_commits_is_work_saved(load_payload: LoadPayload) -> None:
+    translation = translate_event("push", load_payload("push"), RECEIVED_AT)
+
+    assert translation.ignored is False
+    assert translation.repository_github_id == REPOSITORY_ID
+    assert translation.checks_state is None
+    activity = translation.activity
+    assert activity is not None
+    assert activity.kind == "work_saved"
+    assert activity.title == "3 changes saved"
+    assert activity.occurred_at == datetime(2026, 12, 5, 14, 30, tzinfo=UTC)  # repository.pushed_at
+    assert activity.source_key == f"push:refs/heads/main:{PUSH_AFTER}"
+
+
+def test_push_with_one_commit_says_one_change(load_payload: LoadPayload) -> None:
+    payload = load_payload("push")
+    payload["commits"] = payload["commits"][:1]
+
+    activity = translate_event("push", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.title == "1 change saved"
+
+
+def test_push_counts_only_commits_not_pushed_before(load_payload: LoadPayload) -> None:
+    # Merging a branch lists its commits again, marked distinct: false.
+    payload = load_payload("push")
+    for commit in payload["commits"][:2]:
+        commit["distinct"] = False
+
+    activity = translate_event("push", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.title == "1 change saved"
+
+
+def test_push_counts_every_commit_when_distinct_is_missing(load_payload: LoadPayload) -> None:
+    payload = load_payload("push")
+    for commit in payload["commits"]:
+        del commit["distinct"]
+
+    activity = translate_event("push", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.title == "3 changes saved"
+
+
+def test_push_with_no_new_commits_is_ignored(load_payload: LoadPayload) -> None:
+    # For example, fast-forwarding main to a branch that was already pushed.
+    payload = load_payload("push")
+    for commit in payload["commits"]:
+        commit["distinct"] = False
+
+    translation = translate_event("push", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == "no new commits"
+    assert translation.activity is None
+
+
+def test_push_with_no_commits_is_ignored(load_payload: LoadPayload) -> None:
+    payload = load_payload("push")
+    payload["commits"] = []
+
+    assert translate_event("push", payload, RECEIVED_AT).ignored_reason == "no new commits"
+
+
+def test_push_that_deletes_a_branch_is_ignored(load_payload: LoadPayload) -> None:
+    payload = load_payload("push")
+    payload.update(deleted=True, after="0" * 40, commits=[], head_commit=None)
+
+    assert translate_event("push", payload, RECEIVED_AT).ignored is True
+
+
+def test_push_to_a_tag_is_ignored(load_payload: LoadPayload) -> None:
+    payload = load_payload("push")
+    payload["ref"] = "refs/tags/v1.0.0"
+
+    translation = translate_event("push", payload, RECEIVED_AT)
+
+    assert translation.ignored is True
+    assert "tag" in (translation.ignored_reason or "")
+
+
+@pytest.mark.parametrize(
+    ("pushed_at", "expected"),
+    [
+        pytest.param(1_796_481_000, datetime(2026, 12, 5, 14, 30, tzinfo=UTC), id="unix-seconds"),
+        pytest.param("2026-12-05T09:30:00-05:00", datetime(2026, 12, 5, 14, 30, tzinfo=UTC), id="iso-with-offset"),
+        pytest.param("2026-12-05T14:30:00Z", datetime(2026, 12, 5, 14, 30, tzinfo=UTC), id="iso-utc"),
+        pytest.param(DELETE, RECEIVED_AT, id="missing"),
+        pytest.param(None, RECEIVED_AT, id="null"),
+        pytest.param("yesterday", RECEIVED_AT, id="not-a-time"),
+        pytest.param("2026-12-05T14:30:00", RECEIVED_AT, id="iso-without-zone"),
+        pytest.param(True, RECEIVED_AT, id="boolean"),
+    ],
+)
+def test_push_time_comes_from_pushed_at_or_the_delivery(
+    load_payload: LoadPayload, pushed_at: object, expected: datetime
+) -> None:
+    payload = set_path(load_payload("push"), "repository.pushed_at", pushed_at)
+
+    activity = translate_event("push", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.occurred_at == expected
+    assert activity.occurred_at.tzinfo is UTC
+
+
+def test_push_source_key_fits_its_column_for_a_long_branch_name(load_payload: LoadPayload) -> None:
+    payload = load_payload("push")
+    payload["ref"] = "refs/heads/" + "feature/" * 30 + "ordering"
+
+    first = translate_event("push", payload, RECEIVED_AT).activity
+    second = translate_event("push", payload, RECEIVED_AT).activity
+
+    assert first is not None and second is not None
+    assert utf16_length(first.source_key) <= SOURCE_KEY_MAX_LENGTH
+    assert first.source_key.startswith("push:") and first.source_key.endswith(f":{PUSH_AFTER}")
+    assert first.source_key == second.source_key  # stable, so redelivered pushes still dedupe
+
+
+# -------------------------------------------------------------- pull requests
+
+
+def test_opened_pull_request_is_ready_for_review(load_payload: LoadPayload) -> None:
+    translation = translate_event("pull_request", load_payload("pull_request_opened"), RECEIVED_AT)
+
+    assert translation.repository_github_id == REPOSITORY_ID
+    activity = translation.activity
+    assert activity is not None
+    assert activity.kind == "review_started"
+    assert activity.title == "Ready for review: Online ordering form"
+    assert activity.occurred_at == datetime(2026, 12, 5, 11, 0, tzinfo=UTC)  # pull_request.created_at
+    assert activity.source_key == "pull_request:42:review_started"
+
+
+def test_opened_draft_pull_request_is_ignored(load_payload: LoadPayload) -> None:
+    payload = set_path(load_payload("pull_request_opened"), "pull_request.draft", True)
+
+    translation = translate_event("pull_request", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == "draft pull request"
+
+
+def test_draft_marked_ready_for_review_matches_an_opened_pull_request(load_payload: LoadPayload) -> None:
+    payload = load_payload("pull_request_opened")
+    payload["action"] = "ready_for_review"
+    set_path(payload, "pull_request.updated_at", "2026-12-05T12:00:00Z")
+
+    activity = translate_event("pull_request", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.kind == "review_started"
+    assert activity.title == "Ready for review: Online ordering form"
+    assert activity.occurred_at == datetime(2026, 12, 5, 12, 0, tzinfo=UTC)  # pull_request.updated_at
+    # The same key as "opened", so a pull request is announced only once.
+    assert activity.source_key == "pull_request:42:review_started"
+
+
+def test_merged_pull_request_is_feature_finished(load_payload: LoadPayload) -> None:
+    activity = translate_event("pull_request", load_payload("pull_request_closed_merged"), RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.kind == "feature_finished"
+    assert activity.title == "Finished and added: Online ordering form"
+    assert activity.occurred_at == datetime(2026, 12, 5, 14, 30, tzinfo=UTC)  # pull_request.merged_at
+    assert activity.source_key == "pull_request:42:merged"
+
+
+def test_pull_request_closed_without_merging_is_ignored(load_payload: LoadPayload) -> None:
+    payload = load_payload("pull_request_closed_merged")
+    set_path(payload, "pull_request.merged", False)
+    set_path(payload, "pull_request.merged_at", None)
+
+    translation = translate_event("pull_request", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == "pull request closed without merging"
+
+
+@pytest.mark.parametrize("action", ["synchronize", "labeled", "reopened", "converted_to_draft", "edited"])
+def test_other_pull_request_actions_are_ignored(load_payload: LoadPayload, action: str) -> None:
+    payload = load_payload("pull_request_opened")
+    payload["action"] = action
+
+    translation = translate_event("pull_request", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == f"unsupported action: pull_request {action}"
+
+
+def test_unsupported_actions_are_ignored_before_the_payload_is_checked() -> None:
+    # A new action may come with a different payload; it must not be a 400.
+    translation = translate_event("pull_request", {"action": "something_new"}, RECEIVED_AT)
+
+    assert translation.ignored is True
+
+
+# --------------------------------------------------------------------- issues
+
+
+def test_opened_issue_is_item_added(load_payload: LoadPayload) -> None:
+    activity = translate_event("issues", load_payload("issues_opened"), RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.kind == "item_added"
+    assert activity.title == "Added to the list: Menu prices showed without tax"
+    assert activity.occurred_at == datetime(2026, 12, 4, 9, 15, tzinfo=UTC)  # issue.created_at
+    assert activity.source_key == "issue:17:opened"
+
+
+def test_closed_issue_is_item_resolved(load_payload: LoadPayload) -> None:
+    activity = translate_event("issues", load_payload("issues_closed"), RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.kind == "item_resolved"
+    assert activity.title == "Resolved: Menu prices showed without tax"
+    assert activity.occurred_at == datetime(2026, 12, 5, 13, 0, tzinfo=UTC)  # issue.closed_at
+    assert activity.source_key == "issue:17:closed:2026-12-05T13:00:00Z"
+
+
+@pytest.mark.parametrize("state_reason", [DELETE, None, "completed"], ids=["missing", "null", "completed"])
+def test_issue_closed_as_completed_or_without_a_reason_is_resolved(
+    load_payload: LoadPayload, state_reason: object
+) -> None:
+    payload = set_path(load_payload("issues_closed"), "issue.state_reason", state_reason)
+
+    activity = translate_event("issues", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.kind == "item_resolved"
+
+
+@pytest.mark.parametrize("state_reason", ["not_planned", "duplicate", "a_reason_github_adds_later"])
+def test_issue_closed_for_another_reason_is_ignored(load_payload: LoadPayload, state_reason: str) -> None:
+    payload = set_path(load_payload("issues_closed"), "issue.state_reason", state_reason)
+
+    translation = translate_event("issues", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == f"issue closed as {state_reason}"
+
+
+def test_closing_an_issue_again_is_a_new_activity(load_payload: LoadPayload) -> None:
+    first_close = translate_event("issues", load_payload("issues_closed"), RECEIVED_AT).activity
+    reclosed = set_path(load_payload("issues_closed"), "issue.closed_at", "2026-12-06T08:00:00Z")
+    second_close = translate_event("issues", reclosed, RECEIVED_AT).activity
+
+    assert first_close is not None and second_close is not None
+    assert first_close.source_key != second_close.source_key
+
+
+def test_issue_close_key_is_the_same_whatever_offset_github_uses(load_payload: LoadPayload) -> None:
+    # The backfill may read the same close in another format; the key must match.
+    payload = set_path(load_payload("issues_closed"), "issue.closed_at", "2026-12-05T08:00:00-05:00")
+
+    activity = translate_event("issues", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.source_key == "issue:17:closed:2026-12-05T13:00:00Z"
+
+
+@pytest.mark.parametrize("action", ["reopened", "edited", "labeled", "deleted"])
+def test_other_issue_actions_are_ignored(load_payload: LoadPayload, action: str) -> None:
+    payload = load_payload("issues_opened")
+    payload["action"] = action
+
+    assert translate_event("issues", payload, RECEIVED_AT).ignored_reason == f"unsupported action: issues {action}"
+
+
+# -------------------------------------------------------------------- CI runs
+
+
+def test_successful_run_on_the_default_branch_passes_checks(load_payload: LoadPayload) -> None:
+    translation = translate_event("workflow_run", load_payload("workflow_run_completed"), RECEIVED_AT)
+
+    assert translation.repository_github_id == REPOSITORY_ID
+    assert translation.checks_state == "passing"
+    activity = translation.activity
+    assert activity is not None
+    assert activity.kind == "checks_passed"
+    assert activity.title == CHECKS_PASSED_TITLE == "Automated checks passed"
+    assert activity.occurred_at == datetime(2026, 12, 5, 14, 35, tzinfo=UTC)  # workflow_run.updated_at
+    assert activity.source_key == "workflow_run:9000000030433:1"
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "timed_out"])
+def test_failed_run_fails_checks(load_payload: LoadPayload, conclusion: str) -> None:
+    payload = set_path(load_payload("workflow_run_completed"), "workflow_run.conclusion", conclusion)
+
+    translation = translate_event("workflow_run", payload, RECEIVED_AT)
+
+    assert translation.checks_state == "failing"
+    assert translation.activity is not None
+    assert translation.activity.kind == "checks_failed"
+    assert translation.activity.title == CHECKS_FAILED_TITLE
+
+
+def test_rerunning_a_workflow_is_a_new_activity(load_payload: LoadPayload) -> None:
+    payload = set_path(load_payload("workflow_run_completed"), "workflow_run.run_attempt", 2)
+
+    activity = translate_event("workflow_run", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.source_key == "workflow_run:9000000030433:2"
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "skipped", "neutral", "action_required", "stale", None])
+def test_other_conclusions_change_nothing(load_payload: LoadPayload, conclusion: str | None) -> None:
+    payload = set_path(load_payload("workflow_run_completed"), "workflow_run.conclusion", conclusion)
+
+    translation = translate_event("workflow_run", payload, RECEIVED_AT)
+
+    assert translation.ignored is True
+    assert translation.checks_state is None
+    assert translation.activity is None
+
+
+@pytest.mark.parametrize("action", ["requested", "in_progress"])
+def test_started_run_marks_checks_pending_without_activity(load_payload: LoadPayload, action: str) -> None:
+    payload = load_payload("workflow_run_completed")
+    payload["action"] = action
+    payload["workflow_run"].update(status=action, conclusion=None)
+
+    translation = translate_event("workflow_run", payload, RECEIVED_AT)
+
+    assert translation.ignored is False
+    assert translation.repository_github_id == REPOSITORY_ID
+    assert translation.checks_state == "pending"
+    assert translation.activity is None
+
+
+@pytest.mark.parametrize("action", ["completed", "in_progress"])
+@pytest.mark.parametrize("head_branch", ["feature/ordering-form", None])
+def test_runs_on_other_branches_are_ignored(load_payload: LoadPayload, action: str, head_branch: str | None) -> None:
+    payload = load_payload("workflow_run_completed")
+    payload["action"] = action
+    set_path(payload, "workflow_run.head_branch", head_branch)
+
+    translation = translate_event("workflow_run", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == "workflow run not on the default branch"
+    assert translation.checks_state is None
+
+
+def test_runs_from_a_fork_are_ignored(load_payload: LoadPayload) -> None:
+    # A fork's pull request from its own "main" has head_branch "main" too.
+    payload = set_path(load_payload("workflow_run_completed"), "workflow_run.head_repository.id", 123)
+
+    translation = translate_event("workflow_run", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == "workflow run from a fork"
+    assert translation.checks_state is None
+
+
+def test_runs_count_when_head_repository_is_missing(load_payload: LoadPayload) -> None:
+    payload = set_path(load_payload("workflow_run_completed"), "workflow_run.head_repository", DELETE)
+
+    assert translate_event("workflow_run", payload, RECEIVED_AT).checks_state == "passing"
+
+
+# ---------------------------------------------------------- everything else
+
+
+def test_ping_is_ignored(load_payload: LoadPayload) -> None:
+    translation = translate_event("ping", load_payload("ping"), RECEIVED_AT)
+
+    assert translation.ignored_reason == "ping"
+    assert translation.activity is None
+
+
+@pytest.mark.parametrize("event", ["star", "check_suite", "release", "fork"])
+def test_unsupported_events_are_ignored(event: str) -> None:
+    translation = translate_event(event, {}, RECEIVED_AT)
+
+    assert translation.ignored_reason == f"unsupported event: {event}"
+
+
+def test_received_at_must_be_timezone_aware(load_payload: LoadPayload) -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        translate_event("push", load_payload("push"), datetime(2026, 12, 5, 14, 31))
+
+
+# --------------------------------------------------------------------- titles
+
+
+def test_title_lengths_match_the_database_columns() -> None:
+    columns = models.ActivityEvent.__table__.c
+    assert TITLE_MAX_LENGTH == columns.title.type.length
+    assert SOURCE_KEY_MAX_LENGTH == columns.source_key.type.length
+
+
+def test_long_titles_are_cut_to_fit_the_column(load_payload: LoadPayload) -> None:
+    payload = set_path(load_payload("pull_request_opened"), "pull_request.title", "a" * 600)
+
+    activity = translate_event("pull_request", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert len(activity.title) == TITLE_MAX_LENGTH
+    assert activity.title.startswith("Ready for review: aaa")
+
+
+def test_titles_are_cut_in_utf16_units_without_splitting_an_emoji(load_payload: LoadPayload) -> None:
+    # NVARCHAR(500) counts UTF-16 code units, and each 🎂 is two of them.
+    payload = set_path(load_payload("issues_opened"), "issue.title", "🎂" * 300)
+
+    activity = translate_event("issues", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert utf16_length(activity.title) <= TITLE_MAX_LENGTH
+    activity.title.encode("utf-8")  # raises if half a surrogate pair was left behind
+    assert activity.title.endswith("🎂")
+
+
+def test_titles_keep_untrusted_text_as_it_is(load_payload: LoadPayload) -> None:
+    # The page writes titles with textContent, so markup is shown, not run.
+    title = '<img src=x onerror="alert(1)"> Crème brûlée & "tarts"'
+    payload = set_path(load_payload("issues_opened"), "issue.title", title)
+
+    activity = translate_event("issues", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.title == f"Added to the list: {title}"
+
+
+# ---------------------------------------------------------- malformed payloads
+
+
+@pytest.mark.parametrize(
+    ("event", "payload_name", "path", "value", "message"),
+    [
+        ("push", "push", "repository", DELETE, "missing repository.id"),
+        ("push", "push", "repository.id", "9000000000101", "repository.id is not of type int"),
+        ("push", "push", "repository.id", True, "repository.id is not of type int"),
+        ("push", "push", "commits", DELETE, "missing commits"),
+        ("push", "push", "commits", ["not a commit"], "commits contains something other than objects"),
+        ("push", "push", "after", DELETE, "missing after"),
+        ("pull_request", "pull_request_opened", "pull_request.title", DELETE, "missing pull_request.title"),
+        ("pull_request", "pull_request_opened", "pull_request.number", "42", "pull_request.number is not of type int"),
+        ("pull_request", "pull_request_closed_merged", "pull_request.merged_at", None, "pull_request.merged_at is not"),
+        ("issues", "issues_closed", "issue.closed_at", "last Tuesday", "issue.closed_at is not an ISO 8601 time"),
+        ("issues", "issues_opened", "issue.created_at", "2026-12-04T09:15:00", "issue.created_at has no time zone"),
+        ("workflow_run", "workflow_run_completed", "workflow_run.run_attempt", DELETE, "missing workflow_run.run_attempt"),
+        ("workflow_run", "workflow_run_completed", "repository.default_branch", DELETE, "missing repository.default_branch"),
+    ],
+)
+def test_malformed_payloads_raise_payload_error(
+    load_payload: LoadPayload, event: str, payload_name: str, path: str, value: object, message: str
+) -> None:
+    payload = set_path(load_payload(payload_name), path, value)
+
+    with pytest.raises(PayloadError, match=message):
+        translate_event(event, payload, RECEIVED_AT)

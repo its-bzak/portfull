@@ -1,6 +1,8 @@
+import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic.config import Config
@@ -18,6 +20,24 @@ import database
 load_dotenv()
 
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
+
+# Trimmed webhook payloads shaped like GitHub's documented examples. They use
+# the placeholder repository octo-org/website (ID 9000000000101), which no real
+# repository will have, and no personal data.
+PAYLOADS_DIR = Path(__file__).resolve().parent / "payloads"
+
+
+@pytest.fixture
+def load_payload() -> Callable[[str], dict[str, Any]]:
+    """Return a loader for app/tests/payloads/<name>.json.
+
+    Each call reads the file again, so a test can change its copy freely.
+    """
+
+    def load(name: str) -> dict[str, Any]:
+        return json.loads((PAYLOADS_DIR / f"{name}.json").read_text(encoding="utf-8"))
+
+    return load
 
 
 @pytest.fixture(scope="session")

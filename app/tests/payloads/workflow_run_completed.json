@@ -1,0 +1,44 @@
+{
+  "action": "completed",
+  "workflow_run": {
+    "id": 9000000030433,
+    "name": "Tests",
+    "node_id": "WFR_kwLOTEST0433",
+    "head_branch": "main",
+    "head_sha": "a10867b14bb761a232cd80139fbd4c0d33264240",
+    "path": ".github/workflows/tests.yml",
+    "display_title": "Fix the tax rounding test",
+    "run_number": 12,
+    "run_attempt": 1,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "success",
+    "workflow_id": 9000000000777,
+    "html_url": "https://github.com/octo-org/website/actions/runs/9000000030433",
+    "created_at": "2026-12-05T14:31:00Z",
+    "updated_at": "2026-12-05T14:35:00Z",
+    "run_started_at": "2026-12-05T14:31:00Z",
+    "head_repository": { "id": 9000000000101, "name": "website", "full_name": "octo-org/website" },
+    "repository": { "id": 9000000000101, "name": "website", "full_name": "octo-org/website" }
+  },
+  "workflow": {
+    "id": 9000000000777,
+    "name": "Tests",
+    "path": ".github/workflows/tests.yml",
+    "state": "active"
+  },
+  "repository": {
+    "id": 9000000000101,
+    "node_id": "R_kgDOTEST0101",
+    "name": "website",
+    "full_name": "octo-org/website",
+    "private": false,
+    "owner": { "login": "octo-org", "id": 9000000000001, "type": "Organization" },
+    "html_url": "https://github.com/octo-org/website",
+    "created_at": "2026-11-20T10:00:00Z",
+    "updated_at": "2026-12-05T14:30:02Z",
+    "pushed_at": "2026-12-05T14:30:01Z",
+    "default_branch": "main"
+  },
+  "sender": { "login": "octocat", "id": 9000000000002, "type": "User" }
+}
