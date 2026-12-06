@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import click
@@ -8,22 +9,28 @@ from flask import Flask, Response, redirect, url_for
 # on machines without a database or the ODBC driver (see CLAUDE.md).
 import database
 from api import api
+from live import socketio
 from repositories import ConnectRepositoryError, check_display_name, check_full_name, connect_repository
 from seed import DEMO_PROJECT_SLUG, seed_demo_project
 from webhooks import webhooks
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 # The frontend is plain static files in web/ (no build step). Serving them from
-# the site root keeps the page, the API and the future Socket.IO connection
-# on one origin, and keeps asset URLs absolute (/styles.css, /index.js), so
-# they work from any page path, such as /projects/<slug>.
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+# the site root keeps the page, the API and the Socket.IO connection on one
+# origin, and keeps asset URLs absolute (/styles.css, /index.js), so they work
+# from any page path, such as /projects/<slug>.
+WEB_DIR = REPO_ROOT / "web"
 
 app = Flask(__name__, static_folder=WEB_DIR, static_url_path="")
 # GitHub caps webhook payloads at 25 MB, so a larger body isn't a delivery;
 # Flask refuses it with 413 before reading it into memory.
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+# Delivery outcomes and their timings are logged at INFO. Flask's logger
+# otherwise inherits WARNING, so under gunicorn they never reached the logs.
+app.logger.setLevel(logging.INFO)
 app.register_blueprint(webhooks)
 app.register_blueprint(api)
+socketio.init_app(app)
 
 
 @app.get("/")
@@ -101,3 +108,14 @@ def connect_repo_command(full_name: str, github_id: int, display_name: str, proj
         session.commit()
 
     click.echo(message)
+
+
+if __name__ == "__main__":
+    # Local development with live updates: `python app/app.py`. `flask run`
+    # works too, but its server has no WebSockets, so the page falls back to
+    # long-polling. Production runs gunicorn (see the Dockerfile).
+    from dotenv import load_dotenv
+
+    # By path: with none, load_dotenv() searches from this script's folder.
+    load_dotenv(REPO_ROOT / ".env")
+    socketio.run(app, host="127.0.0.1", port=5000, debug=True)

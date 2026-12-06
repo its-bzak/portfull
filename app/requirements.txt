@@ -1,4 +1,8 @@
 Flask==3.1.3
+# Live updates over Socket.IO. simple-websocket gives the threaded server
+# (gunicorn's gthread worker, or `python app/app.py`) WebSockets.
+Flask-SocketIO==5.7.2
+simple-websocket==1.1.0
 
 # Database (SQL Server through the Microsoft ODBC driver)
 SQLAlchemy==2.1.10

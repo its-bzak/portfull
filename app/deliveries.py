@@ -23,11 +23,17 @@ ACTIVITY_SOURCE_KEY = "uq_activity_events_repository_id_source_key"
 
 @dataclass(frozen=True)
 class DeliveryResult:
-    """What happened to a delivery; stored lists the new activity, if any."""
+    """What happened to a delivery.
+
+    stored lists the new activity, if any. repository_id is set when the
+    delivery was stored for a connected repository, so the live feed knows
+    whose pages to update, even when it brought only a change of checks.
+    """
 
     status: Literal["stored", "duplicate", "ignored"]
     reason: str | None = None
     stored: list[ActivityEvent] = field(default_factory=list)
+    repository_id: int | None = None
 
 
 def record_delivery(session: Session, delivery_id: UUID, event: str, translation: Translation) -> DeliveryResult:
@@ -81,7 +87,7 @@ def record_delivery(session: Session, delivery_id: UUID, event: str, translation
             stored.append(activity)
 
     session.flush()
-    return DeliveryResult("stored", stored=stored)
+    return DeliveryResult("stored", stored=stored, repository_id=repository.id)
 
 
 def _violates(error: IntegrityError, constraint_name: str) -> bool:

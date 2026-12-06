@@ -15,7 +15,15 @@ import pytest
 from sqlalchemy.orm import Session
 
 import models
-from status_page import ACTIVITY_LIMIT, load_status_page, serialize_activity, serialize_status_page, to_json_time
+from status_page import (
+    ACTIVITY_LIMIT,
+    load_live_update,
+    load_status_page,
+    serialize_activity,
+    serialize_repository,
+    serialize_status_page,
+    to_json_time,
+)
 
 DEMO_DATA_JS = Path(__file__).resolve().parents[2] / "web" / "demo-data.js"
 CREATED = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
@@ -118,6 +126,14 @@ def test_activity_items_have_the_feed_shape() -> None:
         "title": "Finished and added: Online ordering form",
         "occurredAt": "2026-12-05T14:30:00Z",
     }
+
+
+def test_repositories_have_the_parts_shape() -> None:
+    repository = models.Repository(
+        github_id=9_000_000_000_101, full_name="octo-org/website", display_name="Website", checks_state="pending"
+    )
+
+    assert serialize_repository(repository) == {"displayName": "Website", "checks": "pending"}
 
 
 def test_page_data_has_every_field_the_page_reads() -> None:
@@ -367,3 +383,50 @@ class TestLoadStatusPage:
 
         for internal in (str(github_id), "octo-org/website", "pull_request:42:merged"):
             assert internal not in text
+
+
+@pytest.mark.database
+class TestLoadLiveUpdate:
+    def test_holds_the_new_activity_and_all_the_projects_repositories(self, session: Session) -> None:
+        project = add_project(session)
+        website = add_repository(session, project, "Website", next(GITHUB_IDS), checks_state="passing")
+        add_repository(session, project, "Mobile app", next(GITHUB_IDS))
+        add_repository(session, add_project(session), "Other site", next(GITHUB_IDS))
+        event = add_event(session, website, DAY_START, "push:new", title="2 changes saved")
+
+        slug, update = load_live_update(session, website.id, [event])
+
+        assert slug == project.slug
+        assert update == {
+            "activity": [serialize_activity(event, "Website")],
+            "repositories": [
+                {"displayName": "Mobile app", "checks": None},
+                {"displayName": "Website", "checks": "passing"},
+            ],
+        }
+
+    def test_matches_what_the_page_loads(self, session: Session) -> None:
+        # A page updated live and a page reloaded must show the same thing.
+        project = add_project(session)
+        website = add_repository(session, project, "Website", next(GITHUB_IDS), checks_state="failing")
+        event = add_event(session, website, DAY_START, "issue:17:opened", title="Added to the list: Fix the menu")
+
+        _, update = load_live_update(session, website.id, [event])
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert update["activity"] == page["activity"]
+        assert update["repositories"] == page["repositories"]
+
+    def test_a_change_of_checks_alone_has_no_activity(self, session: Session) -> None:
+        project = add_project(session)
+        website = add_repository(session, project, "Website", next(GITHUB_IDS), checks_state="pending")
+
+        slug, update = load_live_update(session, website.id, [])
+
+        assert slug == project.slug
+        assert update == {"activity": [], "repositories": [{"displayName": "Website", "checks": "pending"}]}
+
+    def test_an_unknown_repository_is_an_error(self, session: Session) -> None:
+        with pytest.raises(LookupError):
+            load_live_update(session, -1, [])
