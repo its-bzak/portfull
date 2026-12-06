@@ -120,6 +120,26 @@ def test_a_github_repository_belongs_to_only_one_project(session: Session) -> No
         session.add(make_repository(make_project()))
 
 
+def test_a_github_comment_is_only_one_note_but_notes_without_one_can_repeat(session: Session) -> None:
+    # The unique index is filtered: a plain UNIQUE constraint would allow only
+    # one note without a comment, and every seeded note has none.
+    project = make_project()
+    project.progress_notes.extend(
+        [
+            models.ProgressNote(body="Design is signed off.", author="Portfull"),
+            models.ProgressNote(body="Menu pages are live.", author="Portfull"),
+            models.ProgressNote(body="Ordering is next.", author="octocat", github_comment_id=TEST_GITHUB_ID),
+        ]
+    )
+    session.add(project)
+    session.flush()
+
+    with pytest.raises(IntegrityError, match="ix_progress_notes_github_comment_id"), session.begin_nested():
+        session.add(
+            models.ProgressNote(project=project, body="The same comment.", author="octocat", github_comment_id=TEST_GITHUB_ID)
+        )
+
+
 @pytest.mark.parametrize(
     ("table", "column", "value"),
     [

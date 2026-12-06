@@ -28,6 +28,7 @@ from sqlalchemy import (
     Uuid,
     false,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -235,17 +236,35 @@ class Milestone(Base):
 
 
 class ProgressNote(Base):
-    """A written update for the client; the status page shows the newest one."""
+    """A written update for the client; the status page lists the newest first.
+
+    Most come from the developer's /update comments on GitHub (see
+    github_events.py); the demo seeds write a few directly.
+    """
 
     __tablename__ = "progress_notes"
+    __table_args__ = (
+        # A comment is one note: an edit updates it, and a replayed delivery
+        # can't add it twice. Filtered, because SQL Server allows only one NULL
+        # in a UNIQUE constraint, and notes not from GitHub have none.
+        Index(
+            None,
+            "github_comment_id",
+            unique=True,
+            mssql_where=text("github_comment_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     # NVARCHAR(max). Not UnicodeText: without a live connection to check the
     # server version, SQLAlchemy compiles that to the deprecated NTEXT type.
     body: Mapped[str] = mapped_column(Unicode())
-    author: Mapped[str] = mapped_column(Unicode(100))  # as the client sees it, e.g. "Jordan, your developer"
+    author: Mapped[str] = mapped_column(Unicode(100))  # as the client sees it: a GitHub username, or "Portfull"
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), server_default=func.sysutcdatetime())
+    # The GitHub comment the note came from; None for a note written directly.
+    # Comment IDs are unique across GitHub, like repository IDs.
+    github_comment_id: Mapped[int | None] = mapped_column(BigInteger)
 
     project: Mapped[Project] = relationship(back_populates="progress_notes")
 
