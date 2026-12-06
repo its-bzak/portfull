@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 ## 1. Project Overview
 
 **Project:** Portfull
@@ -20,7 +22,7 @@
 
 ## 2. Technology Stack
 
-- **Language:** Python 3 (backend), JavaScript (frontend)
+- **Language:** Python 3.11+ (backend; `datetime.UTC` needs 3.11, the image runs 3.14), JavaScript (frontend)
 - **Frontend:** Plain HTML, CSS and JavaScript in `web/`, with the Socket.IO client for live updates. No frontend framework.
 - **Backend:** Flask, Flask-SocketIO (threading mode, with simple-websocket); gunicorn (one worker, 100 threads) in the production image
 - **Database:** Microsoft SQL Server (local instance in Docker; Azure SQL Database for the hosted demo)
@@ -55,6 +57,19 @@ Important architectural decisions:
 - **No authentication in the MVP** — the public demo must be explorable instantly. GitHub OAuth (developers) and magic links (clients) arrive in V1.
 - **Manual progress notes in the MVP** — AI-generated summaries are a V1 exploration, not a dependency.
 
+How a webhook delivery reaches an open page:
+1. `webhooks.py` refuses everything while `GITHUB_WEBHOOK_SECRET` is empty (500), verifies the signature over the raw body, validates the headers, and only then parses the JSON.
+2. `github_events.translate_event()` (pure: no Flask, no database) turns the supported events, `push`, `pull_request`, `issues` and `workflow_run` (`_TRANSLATORS`), into a `Translation`: activity with a plain-English title, a `kind` and a `source_key`, a `checks_state`, or a reason to ignore it. A malformed payload gets 400 before anything is stored. Titles are stored already translated, so changing the wording doesn't rewrite old activity.
+3. `deliveries.record_delivery()` deduplicates twice, in savepoints inside the route's transaction: by delivery ID (the primary key of `webhook_deliveries`), then by `(repository_id, source_key)` on `activity_events`. The second check catches a replayed body sent with a new delivery ID, and keeps the backfill and webhooks from storing the same event twice. Ignored deliveries and those from unconnected repositories are still recorded, and get 200.
+4. The route commits, then `live.publish_delivery()` emits `project-update` to the room `project:<slug>`, built by `status_page.load_live_update()`.
+5. In the browser, `index.js` loads `GET /api/projects/<slug>` through `api.js` and subscribes through `live.js`. It merges each update by activity `id`, and after a reconnect it reloads the whole project. `render.js` draws it.
+
+Contracts between the backend and `web/`:
+- Code values in `models.py` must equal the keys of their objects in `web/render.js`: `PROJECT_STATUSES`, `CHECKS_STATES` (`CHECK_STATES` in `render.js`), `MILESTONE_STATES` (`MILESTONE_STATE_TEXT`) and `ACTIVITY_KINDS` (`test_models.py`).
+- `load_status_page()` returns the keys `demoProject` uses in `web/demo-data.js` (`test_status_page.py`).
+- `ACTIVITY_LIMIT = 50` appears in both `status_page.py` and `web/index.js`, and no test compares them.
+- A new activity kind touches `models.ACTIVITY_KINDS`, a hand-written migration for its CHECK constraint (§11), a translator in `github_events.py`, `ACTIVITY_KINDS` in `render.js`, and a payload in `app/tests/payloads/`.
+
 ## 4. Project Structure
 
 ```text
@@ -70,7 +85,7 @@ portfull/
 │   ├── live.py           # Socket.IO: a room per project (project:<slug>); publish_delivery() after a stored delivery
 │   ├── api.py            # Blueprint: GET /api/projects/<slug> (404, 500, 503 with code database_not_configured)
 │   ├── repositories.py   # connect_repository() for `flask connect-repo`
-│   ├── moderation.py     # list_activity(), remove_activity(), printable() for `list-activity` and `remove-activity`
+│   ├── moderation.py     # list_activity(), remove_activity(), describe(), printable() for `list-activity` and `remove-activity`
 │   ├── seed.py           # The Acme Bakery demo project and the Playground (written content only)
 │   ├── requirements.txt  # Python dependencies (runtime and test)
 │   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
@@ -119,7 +134,7 @@ Important files:
 ```bash
 # Install dependencies
 python -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1; Git Bash: source .venv/Scripts/activate
 pip install -r app/requirements.txt
 
 # Start the local SQL Server (needs .env; see docs/setup.md)
@@ -155,6 +170,9 @@ dotenv -f .env.azure run -- flask --app app/app.py list-activity   # hosted mode
 # Run tests
 pytest            # from the repo root; config in pytest.ini
 pytest -m database   # only the tests that need SQL Server (skipped without DATABASE_URL)
+pytest app/tests/test_webhooks.py                                          # one file
+pytest app/tests/test_webhooks.py::test_redelivery_is_a_duplicate          # one test
+pytest -k signature                                                        # tests whose names match
 
 # Run linting
 # Not configured yet
@@ -217,7 +235,7 @@ For complex tasks:
 - Do not claim tests passed unless they were actually executed.
 - Report tests that could not be run.
 
-Webhook handling must be tested for at least: a valid delivery, a missing or invalid signature, a duplicate delivery ID, and each supported event type.
+Webhook handling must be tested for at least: a valid delivery, a missing or invalid signature, a duplicate delivery ID, and each supported event type (`push`, `pull_request`, `issues`, `workflow_run`). Payload fixtures live in `app/tests/payloads/` and use the placeholder repository `octo-org/website` (ID `9000000000101`); load them with the `load_payload` fixture.
 
 ## 9. Git Conventions
 
