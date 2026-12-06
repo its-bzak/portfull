@@ -72,3 +72,20 @@ def test_the_image_runs_one_gunicorn_worker() -> None:
     assert command[0] == "gunicorn"
     assert command[command.index("--workers") + 1] == "1"
     assert command[-1] == "app:app"
+
+
+def test_the_worker_has_threads_for_open_pages() -> None:
+    # Each open WebSocket holds one of the worker's threads while its page is
+    # open; with too few, the next page's requests would queue behind them.
+    command = docker_command()
+
+    assert int(command[command.index("--threads") + 1]) >= 50
+
+
+def test_a_stop_does_not_wait_out_open_pages() -> None:
+    # An open WebSocket never finishes, so gunicorn waits its whole graceful
+    # timeout on every stop. It must end before Container Apps' 30-second
+    # grace period, and soon: until then open pages miss updates.
+    command = docker_command()
+
+    assert int(command[command.index("--graceful-timeout") + 1]) <= 10
