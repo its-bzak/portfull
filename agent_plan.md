@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** Host Portfull on Azure: the app in a container on Azure App Service, the database on Azure SQL Database
 **Branch:** `feature/azure-hosting`, created from `feature/status-page-api` at `a50d0d1`, because it deploys that work. Merge `main` into it once the status page API PR is merged.
-**Status:** The user confirmed the decisions below on 2026-12-06, with East US 2 as the region. Slice 2 (container image) is in progress. The Azure slices wait for the accounts in "What the user sets up".
+**Status:** The user confirmed the decisions below on 2026-12-06, with East US 2 as the region. Slice 2 (container image) is done. The Azure slices wait for the accounts in "What the user sets up".
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -99,7 +99,7 @@ These are settled; implement them as written.
      - The base image is `python:3.14-slim-trixie`, the same Python version as `.venv`.
      - It installs `msodbcsql18` and `libgssapi-krb5-2` following Microsoft's Debian steps: `packages-microsoft-prod.deb` for Debian 13, then `ACCEPT_EULA=Y`. Microsoft notes the driver needs `libgssapi-krb5-2` but doesn't declare it.
      - It copies only `app/` and `web/` (migrations run from your machine), and runs as a non-root user.
-     - It ends with `CMD gunicorn --chdir app --bind 0.0.0.0:8000 --workers 1 --threads 16 --access-logfile - app:app`, plus `EXPOSE 8000`.
+     - It ends with `CMD gunicorn --chdir app --bind 0.0.0.0:8000 --workers 1 --threads 16 --no-control-socket --access-logfile - app:app`, plus `EXPOSE 8000`.
      - It carries the label `org.opencontainers.image.source=https://github.com/its-bzak/portfull`, which links the package to the repository.
    - **`.dockerignore`:** `.env*`, `.venv/`, `app/venv/`, `.git/`, `app/tests/`, `__pycache__/`, `docs/`, and the Markdown files.
    - **`app/requirements.txt`:** add `gunicorn==27.0.1`. It installs on Windows but only runs on Linux, which is fine: locally the app runs with `flask run`.
@@ -148,7 +148,7 @@ These are settled; implement them as written.
 
 ## Done when
 
-- [ ] The image builds on this machine. On the Compose network, it serves the page with data from the local SQL Server and stores a signed delivery.
+- [x] The image builds on this machine. On the Compose network, it serves the page with data from the local SQL Server and stores a signed delivery.
 - [ ] `https://<app host>/` redirects to `/projects/acme-bakery`, which shows the seeded demo from Azure SQL, without the "Sample data" tag.
 - [ ] A signed `ping` to `https://<app host>/webhooks/github` gets 200 `ignored`, and a wrong signature gets 401.
 - [ ] The app connects as `portfull_app`, which can't change the schema: a `CREATE TABLE` as that user fails.
@@ -157,6 +157,21 @@ These are settled; implement them as written.
 - [ ] A budget alert exists.
 - [ ] `pytest` passes, both with and without the local database.
 - [ ] The docs from slice 6 are written.
+
+## Slice 2 results (2026-12-06)
+
+- **The image:** `portfull:dev`, 270 MB.
+  - `pyodbc.drivers()` lists `ODBC Driver 18 for SQL Server`, and `ldd` finds no missing libraries.
+  - It runs as UID 10001.
+  - It holds only `app/` (without its tests) and `web/`: no `.env` and no virtual environment.
+- **On the Compose network against the local SQL Server:**
+  - The API returns the seeded demo, and an unknown slug gets 404.
+  - Signed push, pull request and CI deliveries were stored.
+  - In headless Chrome at 1280 and 390 px, the page showed them, with no overflow and no script errors.
+- **Without `DATABASE_URL`:** the API answers 503, and the page shows the labelled sample data.
+- **The container log** shows gunicorn's start and the access log only: no password, webhook secret or `DATABASE_URL`.
+- **Cleanup:** the test rows were removed from the dev database afterwards.
+- **Tests:** 268 pass with SQL Server. With `DATABASE_URL` blank, 214 pass and 54 are skipped.
 
 ## Out of scope
 
@@ -171,6 +186,7 @@ These are settled; implement them as written.
 - **`.env` must never get into the image.** `.dockerignore` excludes it, and a test checks that. Under gunicorn nothing loads `.env`; only the `flask` command does. App Service passes the app settings to the container as environment variables.
 - **The CPU architecture:** App Service runs amd64 images. This machine is amd64, so a plain `docker build` works. An ARM Mac would need `--platform linux/amd64`.
 - **One gunicorn worker:** Flask-SocketIO can't share connections across workers. Its docs use `--threads 100` with `simple-websocket`; the Socket.IO feature revisits the thread count.
+- **gunicorn 27's control socket:** by default it opens one in the user's home directory. The image's user has none, so gunicorn logged a permission error at start. The image runs with `--no-control-socket`.
 - **The start probe:** App Service treats the container as started once `/robots933456.txt` answers. Flask's 404 counts.
 - **Always On is required.** Without it, App Service unloads an idle app after about 20 minutes, and the first webhook after that could miss GitHub's 10-second limit.
 - **Azure SQL closes idle connections.** `database.get_engine()` already uses `pool_pre_ping=True`, so stale ones are replaced.
