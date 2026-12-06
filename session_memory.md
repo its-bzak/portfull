@@ -6,12 +6,18 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Current state
 
-- **Merged into `main`:** the status page skeleton (PR #2) and the local SQL Server connection (PR #3, `c95d07a`).
-- **Feature in progress:** Schema v1 (`agent_plan.md`) on `feature/schema-v1`, created from `c95d07a`. It's **implemented, verified and committed in five slices; not pushed, no PR yet.**
-  - `app/models.py`: 7 tables.
-  - `alembic.ini` and `migrations/`: migration `8b10832b8e63`.
-  - `app/seed.py`: the `flask seed-demo` command.
-  - Tests and docs.
+- **Merged into `main`:**
+  - The status page skeleton (PR #2).
+  - The local SQL Server connection (PR #3).
+  - Schema v1 (PR #4, `d7c5fd4`): `app/models.py` (7 tables), the first migration `8b10832b8e63`, `flask seed-demo`, tests and docs.
+- **Next feature:** the webhook endpoint, planned in `agent_plan.md` on the branch `feature/webhook-endpoint` (created from `d7c5fd4`, not pushed).
+  - On 2026-12-06 the user accepted all four recommended decisions:
+    - `flask connect-repo` is in scope.
+    - CI comes from `workflow_run`, default branch only.
+    - The import rule is narrowed to "don't load pyodbc".
+    - No real GitHub deliveries yet.
+  - Only the plan is committed. Implementation starts in a new session, from slice 2.
+  - CLAUDE.md §11 still states the old import rule; slice 4 changes it.
 - **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project.
 - **Tests:** the full suite has 58 passed with SQL Server running. With `DATABASE_URL` blank, 40 pass and 14 are skipped.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
@@ -30,7 +36,7 @@ Current development context for Portfull. Verify against the codebase and Git st
   - GitHub activity: `projects`, `repositories`, `activity_events`, `webhook_deliveries`.
   - Client communication: `milestones`, `progress_notes`, `next_steps`.
   - `agent_plan.md` lists the columns.
-- **Decisions, made by Claude while implementing; the user hasn't reviewed them yet:**
+- **Decisions, made by Claude while implementing; the user reviewed and merged them in PR #4:**
   - **Deduplication:** `webhook_deliveries` is keyed by `X-GitHub-Delivery` (`UNIQUEIDENTIFIER`). Activity events also have a natural key, (`repository_id`, `source_key`), so the backfill and webhooks can't store the same event twice. The webhook feature must define the `source_key` format, for example `pull_request:42:merged`, `push:<after sha>` or `issue:17:closed:<closed_at>`. The format must let an issue that's closed, reopened and closed again record both closes.
   - **Titles:** stored already translated into plain English. Changing the wording later doesn't rewrite old events.
   - **Timestamps:** `DATETIMEOFFSET` through `models.UtcDateTime`, which rejects naive datetimes and converts aware ones to UTC.
@@ -63,23 +69,17 @@ Current development context for Portfull. Verify against the codebase and Git st
 
 ## Next steps (agreed priority, 2026-12-06)
 
-1. **Push `feature/schema-v1` and open a PR into `main`,** when the user asks.
-2. **Webhook endpoint:**
-   - `POST /webhooks/github`.
-   - Signature verification with `hmac.compare_digest` over `request.get_data()`.
-   - Delivery deduplication through `webhook_deliveries`.
-   - Translation of push, pull request, issue and CI events into `kind` and a plain-English title.
-   - Tests for a valid delivery, a missing or invalid signature, a duplicate delivery and each event type.
-3. **Hosting:**
+1. **Webhook endpoint:** see `agent_plan.md` for the full plan, decisions, tests and links.
+2. **Hosting:**
    - Choose a host (it must run the ODBC driver and support WebSockets).
    - Provision the hosted SQL Server, run `alembic upgrade head` there, and deploy.
    - Record the decision as the first ADR.
-4. **Socket.IO** live feed.
-5. **Status page API** replacing `demo-data.js`.
-6. **Demo repositories:**
+3. **Socket.IO** live feed.
+4. **Status page API** replacing `demo-data.js`.
+5. **Demo repositories:**
    - Choose a tunnel and register webhooks on the demo repositories.
    - Connect the repositories (with their GitHub IDs) and backfill their history.
-7. **README** screenshot, demo link and motivation.
+6. **README** screenshot, demo link and motivation.
 
 ## Open questions
 

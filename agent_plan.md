@@ -2,91 +2,238 @@
 
 The goal, scope and definition of done for the feature in progress. This file is rewritten at the start of each feature; history lives in Git and `session_memory.md`.
 
-**Feature:** Schema v1: SQLAlchemy models and the first Alembic migration
-**Branch:** `feature/schema-v1`
-**Status:** Implemented and verified; not yet pushed
+**Feature:** GitHub webhook endpoint: signature verification, delivery deduplication and plain-English activity
+**Branch:** `feature/webhook-endpoint` (created from `main` at `d7c5fd4`)
+**Status:** Planned, and the four decisions below are made. Implementation not started; this plan is slice 1.
 **Last updated:** 2026-12-06
 
 ## Goal
 
-`alembic upgrade head` creates every table the MVP needs in the local SQL Server, and `flask seed-demo` fills in the Acme Bakery demo project's written progress. The webhook endpoint, the backfill and the status page API can then be built on this schema without changing it.
+`POST /webhooks/github` accepts deliveries from GitHub and stores pushes, pull requests, issues and CI results from connected repositories as plain-English `activity_events` for the status page. It rejects any delivery whose `X-Hub-Signature-256` doesn't match, and ignores redeliveries.
 
-## Schema
+This is the heart of the product (README, "How it works", steps 2 and 3), and the strictest project rules apply to it (CLAUDE.md §8 and §10). It's on the MVP's critical path (database → **webhooks** → Socket.IO → deployment), and the MVP is due December 10.
 
-Two kinds of data, kept in separate tables (CLAUDE.md §3):
+## Decisions (made by the user on 2026-12-06)
 
-- **GitHub activity:** `repositories`, `activity_events`, `webhook_deliveries`.
-- **Client communication, written by the developer:** `milestones`, `progress_notes`, `next_steps`.
+These are settled; implement them as written.
 
-| Table | Columns (besides `id`) | Notes |
+1. **A minimal `flask connect-repo` command is in scope.**
+   - Why: webhooks from repositories that aren't in `repositories` are ignored, and nothing else adds rows there (the seed doesn't).
+   - Usage: `flask --app app/app.py connect-repo OWNER/NAME --github-id 123 --display-name "Website" [--project acme-bakery]`.
+   - `--project` defaults to `acme-bakery`.
+   - It makes no GitHub API call. You find the ID yourself: it's the `id` field at `https://api.github.com/repos/OWNER/NAME`.
+   - It fails with a clear message, and no traceback, when:
+     - `OWNER/NAME` isn't in that form;
+     - the project doesn't exist (the message suggests `flask seed-demo`);
+     - the GitHub ID is already connected.
+   - Like `seed-demo`, it turns `DatabaseConfigError` into a `click.ClickException`.
+   - The backfill feature extends it later, to look up the ID itself and load history.
+2. **CI comes from `workflow_run` (GitHub Actions), not `check_suite`.**
+   - Why: `workflow_run`'s `requested` and `in_progress` actions can show "checks running". Repository webhooks only receive `check_suite`'s `completed` action, so `check_suite` could never show a pending state.
+   - Only runs on the repository's default branch count, for both `checks_state` and activity, so pull request branches don't flood the client's feed.
+3. **The import rule is narrowed to what actually matters.**
+   - The new rule:
+     - Importing the app must not load pyodbc.
+     - The app must start, and serve the status page, without `DATABASE_URL`.
+   - Module-level imports of `database`, `models` and SQLAlchemy in `app.py` and the blueprint are allowed. They don't load pyodbc; only `get_engine()` does, on its first call.
+   - The blueprint is registered normally in `app/app.py`.
+   - **CLAUDE.md §11 still states the old, stricter rule until slice 4 changes it.** So does `test_importing_the_app_loads_no_database_code` in [app/tests/test_seed.py](app/tests/test_seed.py). This decision overrides both. Slice 4 updates them together:
+     - The test keeps the fresh-interpreter check, now with `DATABASE_URL` unset. It asserts that `pyodbc` isn't in `sys.modules` and that `/` still returns 200.
+     - The CLAUDE.md §11 bullet changes to match.
+4. **No real GitHub deliveries in this feature.**
+   - Verify with signed requests instead: in tests, and against the local server (`flask run` plus a signed `curl` or a small Python script).
+   - The tunnel choice, and registering webhooks on the demo repositories, belong to the demo-repositories task.
+
+## Request handling
+
+Order matters: nothing is parsed or stored before the signature is verified (CLAUDE.md §10).
+
+1. **Secret configured?** Read `GITHUB_WEBHOOK_SECRET`. If it's unset or blank, refuse every delivery with 500 and log an error. This fails closed: never accept an unsigned delivery.
+2. **Verify the signature** over the raw body from `request.get_data()`:
+   - The expected value is `"sha256=" + HMAC-SHA256(secret, body).hexdigest()`.
+   - Compare it to the header with `hmac.compare_digest`, **as bytes**.
+   - A missing or wrong signature → 401.
+3. **Check the headers and body.**
+   - `X-GitHub-Delivery` must be a UUID and `X-GitHub-Event` must be present; otherwise 400.
+   - Parse the payload with `json.loads()` on the same verified bytes. It must be a JSON object; otherwise 400.
+   - The webhook must be configured with content type `application/json`. Form-encoded deliveries → 415.
+4. **Record the delivery** in `webhook_deliveries` and flush, in a new transaction. A primary-key violation means a redelivery: roll back and answer 200 `duplicate`.
+5. **Find the repository:** match `payload["repository"]["id"]` against `repositories.github_id`. If it isn't connected, commit (the delivery stays recorded) and answer 200 `ignored`.
+6. **Translate and store.**
+   - Translate the event as in the table below.
+   - Store the activity inside `session.begin_nested()`. A violation of the (`repository_id`, `source_key`) key means the backfill already stored it, so skip it without losing the delivery row.
+   - For CI events, update `repositories.checks_state`.
+7. **Commit** and answer 200 `stored`. The storage function returns the stored events, so the Socket.IO feature can broadcast them after the commit.
+
+All of this is one transaction. If processing fails, nothing is stored, including the delivery, so a manual redelivery from GitHub still works.
+
+### Responses
+
+| Situation | Status | Body |
 |---|---|---|
-| `projects` | `slug` (unique), `name`, `summary`, `status`, `created_at` | `status`: on_track / needs_attention / paused, set manually |
-| `repositories` | `project_id`, `github_id` (unique), `full_name`, `display_name`, `checks_state`, `created_at` | `github_id` survives repository renames, unlike `full_name`. `checks_state`: passing / failing / pending, or NULL before CI reports |
-| `activity_events` | `repository_id`, `kind`, `title`, `occurred_at`, `source_key`, `created_at` | `title` is already plain English. Unique on (`repository_id`, `source_key`) |
-| `webhook_deliveries` | `delivery_id` (primary key), `event`, `received_at` | One row per `X-GitHub-Delivery` |
-| `milestones` | `project_id`, `position`, `title`, `state` | `state`: done / in_progress / upcoming |
-| `progress_notes` | `project_id`, `body`, `author`, `created_at` | The latest one is shown; older ones are kept |
-| `next_steps` | `project_id`, `position`, `title` | Display-only to-dos: clients can't tick them |
+| Stored | 200 | `{"status": "stored", "activity": <count>}` |
+| Redelivery (same delivery ID) | 200 | `{"status": "duplicate"}` |
+| `ping`, an unsupported event or action, or an unconnected repository | 200 | `{"status": "ignored", "reason": "..."}` |
+| Missing or invalid signature | 401 | `{"error": "invalid signature"}` |
+| Bad `X-GitHub-Delivery` or `X-GitHub-Event`, or the body isn't a JSON object | 400 | `{"error": "..."}` |
+| Not `application/json` | 415 | `{"error": "..."}` |
+| Body over 25 MB (GitHub's own cap) | 413 | Flask's, from `MAX_CONTENT_LENGTH` |
+| `GITHUB_WEBHOOK_SECRET` not set | 500 | Logged as an error |
 
-`kind` takes the values `render.js` already knows: work_saved, review_started, feature_finished, item_added, item_resolved, checks_passed, checks_failed.
+Ignored events get a 2xx so GitHub's delivery log shows them as successful. The log also shows the JSON body, which helps with debugging.
 
-### Design decisions
+## Event translation
 
-- **Deliveries get their own table.** Backfilled events have no delivery ID, and SQL Server allows only one NULL in a UNIQUE column. A `webhook_deliveries` table keyed by the delivery ID (`UNIQUEIDENTIFIER`) deduplicates deliveries without a nullable unique column on events.
-- **Events also have a natural key (`source_key`).** It identifies the GitHub object an event came from (for example a pull request and the action on it). It stops the same activity being stored twice when the backfill and a webhook overlap, or when the backfill is run again. The webhook feature decides the key format.
-- **Titles are translated when they're written.** Events store the finished plain-English title, not raw payloads. This keeps reads simple. The trade-off: changing the wording later doesn't rewrite old events.
-- **Timestamps are `DATETIMEOFFSET`, always in UTC.** A small column type rejects naive datetimes and converts aware ones to UTC before they're stored. GitHub sends some timestamps with local offsets (commit times in push events, for example). Values read back are timezone-aware UTC datetimes.
-- **All text columns are `NVARCHAR`**, so non-ASCII text from GitHub survives. pyodbc also sends Python strings as `NVARCHAR` parameters, and comparing those against `VARCHAR` columns forces an implicit conversion that can stop SQL Server from using an index. The exception is the fixed status and kind codes: they're short `VARCHAR` columns with a `CHECK` constraint, because SQL Server has no enum type.
-- **Every constraint has a predictable name,** through a SQLAlchemy naming convention. Otherwise SQL Server generates random names (`PK__projects__3213E83F…`), which make later migrations fragile.
-- **Child rows are deleted with their parent** (`ON DELETE CASCADE`). Deleting a project removes its repositories, events, milestones, notes and next steps.
-- **No stored "last updated" time on projects.** The API will work it out from the newest activity or note.
+These are pure functions: a payload in, activity out, with no Flask and no database, so pytest covers every wording (session decision, 2026-12-05). The titles follow [web/demo-data.js](web/demo-data.js), whose comments map each `kind` to its GitHub event.
+
+| GitHub event and action | `kind` | Title | `occurred_at` | `source_key` |
+|---|---|---|---|---|
+| `push` with commits | `work_saved` | `1 change saved` / `N changes saved` | See "Push time" | `push:<ref>:<after>` |
+| `pull_request` `opened`, not a draft | `review_started` | `Ready for review: <PR title>` | `pull_request.created_at` | `pull_request:<number>:review_started` |
+| `pull_request` `ready_for_review` | `review_started` | Same | `pull_request.updated_at` | Same as the row above, so it's stored once |
+| `pull_request` `closed` with `merged: true` | `feature_finished` | `Finished and added: <PR title>` | `pull_request.merged_at` | `pull_request:<number>:merged` |
+| `issues` `opened` | `item_added` | `Added to the list: <issue title>` | `issue.created_at` | `issue:<number>:opened` |
+| `issues` `closed` | `item_resolved` | `Resolved: <issue title>` | `issue.closed_at` | `issue:<number>:closed:<closed_at>` |
+| `workflow_run` `completed`, conclusion `success` | `checks_passed` | `Automated checks passed` | `workflow_run.updated_at` | `workflow_run:<id>:<run_attempt>` |
+| `workflow_run` `completed`, conclusion `failure` or `timed_out` | `checks_failed` | `Automated checks spotted a problem; the team is on it` | Same | Same |
+
+Notes:
+- **CI state:**
+  - `workflow_run` `requested` or `in_progress` → `checks_state = "pending"`, with no activity.
+  - `completed` → `passing` or `failing`.
+  - Other conclusions (cancelled, skipped, neutral, …) change nothing.
+  - Only runs whose `workflow_run.head_branch` equals `repository.default_branch` count (decision 2).
+- **Ignored:**
+  - `ping`, which GitHub sends when a webhook is created.
+  - Pull requests closed without merging.
+  - Every action not in the table.
+  - Pushes that delete a branch (`deleted: true`), pushes to tags (`refs/tags/…`), and pushes with no commits.
+- **Push title:** drop the repository name the demo uses ("3 changes saved to the Website"). The feed already shows the repository next to each entry, and a name like "Online ordering" reads badly ("saved to the Online ordering").
+- **Push time:**
+  - Use `repository.pushed_at`. GitHub's docs don't state its type; it has historically been a Unix timestamp (seconds) in push payloads, unlike other events.
+  - Accept either an integer or an ISO 8601 string. If it's missing or neither, use the time the delivery was received. Test all three cases.
+  - Don't use commit timestamps: they carry the author's local offset and can be much older than the push.
+- **Issues closed as not planned:** skip these when `issue.state_reason == "not_planned"`. If the field is missing, treat the close as resolved; the events page doesn't document `state_reason`. Test both cases.
+- **The issue `source_key` includes `closed_at`,** so an issue that's closed, reopened and closed again records both closes.
+- **Timestamps:** GitHub's ISO 8601 times (`"2026-12-05T14:30:00Z"`) parse with `datetime.fromisoformat()`, which accepts the `Z` from Python 3.11. `UtcDateTime` then stores them in UTC.
+- **Titles are untrusted text:** store them as they are, cut to the column's 500 characters. The page writes them with `textContent` (CLAUDE.md §6).
+
+## Suggested modules
+
+- **`app/github_events.py`:** everything about GitHub's webhook format, with no Flask and no database. `verify_signature(secret, body, header) -> bool` and `translate_event(event, payload) -> outcome`. The outcome is the activity to store and/or a `checks_state` change, or a reason to ignore the delivery.
+- **`app/deliveries.py`:** `record_delivery(session, delivery_id, event, payload)`. It runs request-handling steps 4 to 6 in the caller's transaction and returns what it stored.
+- **`app/webhooks.py`:** a Flask blueprint with a thin `POST /webhooks/github` route. It handles the secret, signature and headers, opens the session, and maps outcomes to the responses above. Register it in `app/app.py` and set `MAX_CONTENT_LENGTH` there.
+- **`database.get_session()`** (optional): a helper the route uses, so tests can substitute their rolled-back session.
 
 ## Slices (one commit each)
 
-1. **Plan:** this file.
-2. **Models:** `app/models.py`, with unit tests that need no database: column types compiled for SQL Server, constraint names, UTC handling.
-3. **Alembic and the first migration:**
-   - Pin `alembic` in `app/requirements.txt`.
-   - Add `alembic.ini` and `migrations/`. `env.py` reads `DATABASE_URL` through `app/database.py`, so there's one source of configuration.
-   - Generate the first migration with autogenerate, then review it by hand.
-   - Tests:
-     - A unit test checks there's a single migration head and renders the migration's SQL offline, upgrade and downgrade.
-     - Database tests check the database matches the models, and round-trip data in a transaction that's rolled back.
-4. **Seed:** a `flask seed-demo` command that adds the Acme Bakery project, its milestones, latest note and next steps (the same content as `web/demo-data.js`). It doesn't add repositories or activity: those come from real GitHub repositories in the backfill feature.
-5. **Docs:**
-   - `docs/setup.md`: migrations and seeding.
-   - README: roadmap and design decisions.
+1. **Plan:** this file. Done: committed on `feature/webhook-endpoint`.
+2. **Signature and translation:** `app/github_events.py`, with unit tests. Add trimmed, real-shaped payloads as test fixtures in `app/tests/payloads/`.
+3. **Storage:** `app/deliveries.py`, with database tests.
+4. **Route:**
+   - `app/webhooks.py`, registered in `app/app.py`, with route tests both with and without the database.
+   - Also decision 3: rewrite the import-guard test and the CLAUDE.md §11 bullet.
+5. **Connect a repository:** `flask connect-repo` (decision 1), with database tests. Like the seed tests, they use the rolled-back `session` fixture.
+6. **Docs:**
+   - README roadmap: tick "Build the webhook endpoint…" and "Write pytest tests for webhook handling".
+   - `docs/setup.md`:
+     - generating `GITHUB_WEBHOOK_SECRET`;
+     - connecting a repository with `connect-repo`;
+     - sending a signed test delivery to the local server.
    - CLAUDE.md §4 and §5, `repository.md`, `session_memory.md`.
 
 ## Out of scope
 
-The next features, each in its own PR:
-- Webhook endpoint (signature verification, deduplication, translation).
-- History backfill and connecting repositories.
-- Status page API replacing `web/demo-data.js`.
-- Socket.IO.
-- Hosted SQL Server and deployment.
+These are the next features, each in its own PR:
+- **History backfill** through the GitHub REST API, and `connect-repo` looking up IDs itself.
+- **Real deliveries:** choosing a tunnel and registering webhooks on the demo repositories.
+- **Socket.IO:** broadcasting stored events. This feature only returns them from the storage function.
+- **Status page API** replacing `web/demo-data.js`.
+- **Hosted SQL Server and deployment.**
+- **The V1 reconciliation job** for missed deliveries.
+
+## Tests
+
+These cover the CLAUDE.md §8 minimum, and more:
+- **Signature (no database):**
+  - GitHub's published example: secret `It's a Secret to Everybody`, body `Hello, World!` → `sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17`. This value was checked with Python on 2026-12-06.
+  - A missing header, a `sha1=` prefix, a wrong secret, and a changed body.
+  - A non-ASCII header returns `False`, not a `TypeError`.
+- **Translation (no database):** every row of the table, every ignored case, and title truncation.
+- **Route without a database:**
+  - A missing signature → 401; an invalid one → 401.
+  - The secret not set → 500.
+  - A bad delivery ID → 400.
+  - Prove the database is never touched: make `database.get_engine` raise.
+- **Route with the database:**
+  - A valid delivery of each supported event type stores the right row.
+  - A duplicate delivery ID → 200 `duplicate`, with one row stored.
+  - An unconnected repository → `ignored`, with the delivery still recorded.
+  - An event already stored under the same `source_key` → the delivery is recorded, with no second event.
+  - `checks_state` changes as expected.
+- **Setup:**
+  - Tests set `GITHUB_WEBHOOK_SECRET` to a test value with `monkeypatch`, never the value from `.env`, and sign bodies with a small helper.
+  - Database tests use the `session` fixture, so nothing is committed.
 
 ## Done when
 
-- [x] `alembic upgrade head` creates all seven tables on the local container, and `alembic downgrade base` removes them.
-- [x] A test proves the migration matches the models (no autogenerate differences).
-- [x] `flask seed-demo` adds the demo project once; running it again changes nothing.
-- [x] `pytest` passes on a machine without Docker (database tests skipped), and `pytest -m database` passes against the container.
-- [x] Importing the app still loads neither `database.py` nor pyodbc, so the sample-data page runs without the ODBC driver.
-- [x] The docs describe the new commands.
+- [ ] A correctly signed delivery of each supported event, from a connected repository, stores exactly one plain-English activity event.
+- [ ] A missing or wrong signature gets 401, and nothing is parsed or stored.
+- [ ] A redelivery gets 200 and stores nothing new.
+- [ ] Every test in "Tests" exists and passes, and `pytest` still passes without Docker.
+- [ ] The app still starts and serves the sample-data page with no database and no ODBC driver.
+- [ ] `flask connect-repo` connects a repository to a project, and refuses bad input with a clear message.
+- [ ] A signed request sent to the local server (`flask run`) is stored, and sending it again returns `duplicate`.
+- [ ] The docs from slice 6 are updated.
 
-## Gotchas to handle
+## Where to find things
 
-- **The status page must work without the database:** `app.py` must not import `database.py` or `models.py` at module level (CLAUDE.md §11). The seed command imports them inside the command function.
-- **Migrations shouldn't import app code** that can change later. `env.py` renders the custom UTC column type as plain `sa.DateTime(timezone=True)` in generated migrations.
-- **Alembic's `.ini` interpolation breaks on `%`** in URLs. `env.py` passes the engine or URL to Alembic directly, never through `config.set_main_option`.
-- **Never print `DATABASE_URL`:** it contains the password.
+**In this repository**
+- [app/models.py](app/models.py):
+  - `WebhookDelivery`: its primary key is the delivery ID (`UNIQUEIDENTIFIER`).
+  - `ActivityEvent`: `kind`, `title`, `occurred_at` and `source_key`, unique per repository.
+  - `Repository`: `github_id` and `checks_state`.
+  - Also `ACTIVITY_KINDS`, `CHECKS_STATES` and `UtcDateTime`.
+- [app/database.py](app/database.py): `get_engine()` and `DatabaseConfigError`.
+- [app/app.py](app/app.py): where the blueprint is registered. The `seed-demo` command shows the pattern for `connect-repo`.
+- [app/seed.py](app/seed.py): the demo project. `connect-repo` attaches to it by its slug, `acme-bakery`.
+- [app/tests/conftest.py](app/tests/conftest.py): the `database_engine` and `session` fixtures. The `session` fixture rolls back after each test, and a commit inside it only releases a savepoint. The route commits, so in tests give it this session (by patching the session factory) instead of letting it open its own.
+- [app/tests/test_seed.py](app/tests/test_seed.py): the import-guard test that decision 3 changes.
+- [web/demo-data.js](web/demo-data.js) and [web/render.js](web/render.js): the wording, and the `kind` values the page renders.
+- [.env.example](.env.example): `GITHUB_WEBHOOK_SECRET` is already listed here and in the README configuration table.
+- CLAUDE.md:
+  - §8: the required webhook tests.
+  - §10: verify before acting; deduplicate by delivery ID.
+  - §11: sign the raw body; GitHub's 10-second limit; tunnels.
+- [README.md](README.md), "Why webhooks from day one?": the promises this feature has to keep.
 
-## Found during implementation
+**GitHub**
+- [Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads): the delivery headers and every event's payload.
+- [Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries): the signature scheme.
+- [Best practices for using webhooks](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks).
+- [Handling failed webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries).
+- **Settings → Webhooks → Recent Deliveries** on any repository with a webhook:
+  - It shows each payload GitHub sent and the response it got.
+  - It can redeliver a delivery, which tests deduplication.
+  - It's the easiest source of real payloads for test fixtures. Trim them, and remove anything personal.
+  - Without a webhook set up yet, base the fixtures on the example payloads on GitHub's "Webhook events and payloads" page instead.
 
-- **`UnicodeText` compiles to `NTEXT`,** a deprecated type, whenever SQLAlchemy hasn't connected to check the server version. `progress_notes.body` uses `Unicode()` instead, which is always `NVARCHAR(max)`.
-- **Alembic applies the models' naming convention at run time,** so an autogenerated `sa.Enum` in a migration gets its CHECK constraint name from the current `models.py`. The first migration writes those CHECK constraints out explicitly instead.
-- **Autogenerate doesn't compare CHECK constraints.** `test_migrations.py` renders the migrations offline and checks that each CHECK constraint in the models appears in them.
-- **Running Alembic inside pytest:** the standard `fileConfig` call in `env.py` would point logging at pytest's captured stderr. Tests pass `configure_logger=False`, which `env.py` checks.
-- **Setting an environment variable to `""` in PowerShell deletes it,** so `.env` then fills it back in. To simulate "no database", set `DATABASE_URL` to a single space.
+## Facts checked in GitHub's docs (2026-12-06)
+
+- **Headers:** `X-GitHub-Event`; `X-GitHub-Delivery` (a GUID); `X-Hub-Signature-256` (sent only when a secret is set); `X-GitHub-Hook-ID`; and `User-Agent`, which starts with `GitHub-Hookshot/`.
+- **Redeliveries** keep the same `X-GitHub-Delivery` ID, so delivery deduplication catches them. GitHub doesn't redeliver failed deliveries automatically.
+- **Timeout:** GitHub records a delivery as failed after 10 seconds without a 2xx response. Keep the request free of outbound calls.
+- **Size limits:** payloads are capped at 25 MB, and a push lists at most 2048 commits.
+- **Merges:** `pull_request` has no `merged` action. A merge is `closed` with `merged: true`.
+- **CI events:** repository webhooks receive `workflow_run` (`requested`, `in_progress`, `completed`), but only the `completed` action of `check_suite`.
+- **New events:** GitHub recommends checking both the event (`X-GitHub-Event`) and the payload's `action`, because new ones get added.
+- **Not stated in the docs:** the type of `repository.pushed_at` in push payloads, `issue.state_reason`, and the possible `workflow_run.conclusion` values. The translation notes say how to handle each one defensively. Treat any conclusion other than `success`, `failure` or `timed_out` as "change nothing".
+
+## Gotchas
+
+- **Compare signatures as bytes:** `hmac.compare_digest` raises `TypeError` on `str` values with non-ASCII characters (checked). With strings, a malicious header would turn a 401 into a 500.
+- **Sign the raw bytes** from `request.get_data()`, never re-serialized JSON (CLAUDE.md §11). Parse JSON from those same bytes.
+- **The delivery ID isn't signed.** A captured body replayed with a new ID passes delivery deduplication, but `source_key` stops it from adding a second event.
+- **Don't log secrets or payloads:** never log the signature header, the secret, or whole payloads. Log the delivery ID, event, action and outcome.
+- **The secret must match** in `.env` and in GitHub's webhook settings. Generate a long random one; the password generator in `docs/setup.md` works with more characters.
+- **Restart Flask after changing `.env`:** it reads the file only at startup.
