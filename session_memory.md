@@ -17,12 +17,13 @@ Current development context for Portfull. Verify against the codebase and Git st
   - Hosting on Azure (PR #8, merged as `4352315`).
   - The live activity feed (PR #9, merged as `2f15ac5`).
   - The Playground (PR #10, merged as `6838182`).
+  - Client updates (PR #12, merged as `9052902`), deployed on 2026-12-06.
 - **Branches:**
-  - `main` at `6838182`, the same as `origin/main` and GitHub (checked with `git ls-remote` on 2026-12-06). GitHub has no other branches.
-  - `feature/client-updates`: the current feature, task 1 in `agent_plan.md`, 8 commits on `main`, **not pushed yet**. See "Client updates" below.
-  - `feature/playground`, `feature/live-feed`, `feature/azure-hosting` and `feature/status-page-api` are merged. They're gone from GitHub; the local branches and their stale `origin/` refs can be deleted (`git fetch --prune`).
+  - `main` at `9052902`, the same as `origin/main` (checked on 2026-12-06 after PR #12's merge). GitHub has no other branches.
+  - `docs/record-client-updates-deploy`: records the deploy in this file and `agent_plan.md`.
+  - `feature/client-updates`, `feature/playground`, `feature/live-feed`, `feature/azure-hosting` and `feature/status-page-api` are merged. They're gone from GitHub; the local branches and their stale `origin/` refs can be deleted (`git fetch --prune`).
   - **The GitHub CLI is installed,** logged in as `its-bzak` with the `repo` and `workflow` scopes. It isn't on the PATH of Claude's shells: call `C:\Program Files\GitHub CLI\gh.exe`. PRs can now be opened with `gh pr create`.
-- **Current feature: updates from the developer, on `feature/client-updates`.** Built, tested locally (unit, database and headless Chrome) and documented. **Not deployed:** the deploy waits for the user's go-ahead, and the hosted migration `17d92bf0a6bf` must run first.
+- **Task 1, updates from the developer: done.** Merged (PR #12, `9052902`) and deployed on 2026-12-06; see "Client updates" below. Next is task 2, the backfill.
 - **Hosting on Azure:**
   - **Live:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
   - **Azure Container Apps, not App Service:**
@@ -31,9 +32,9 @@ Current development context for Portfull. Verify against the codebase and Git st
     - Details in `docs/decisions/0001-host-on-azure-container-apps.md`.
   - **Resources, all in `portfull-rg`, Central US:**
     - environment `portfull-env`: workload profiles, Consumption only;
-    - app `portfull`: image `ghcr.io/its-bzak/portfull:e28f645`, revision `portfull--0000002`, 0.25 vCPU, 0.5 GiB, min = max = 1 replica;
-      - that image was built from `feature/playground` before its merge, as the plan's slice 6 required. If the PR changes code before it merges, deploy again from `main`;
-      - the rollback target is `830cb8f`, the live feed's image. Its code runs fine on the new schema, because `is_playground` has a server default;
+    - app `portfull`: image `ghcr.io/its-bzak/portfull:9052902`, revision `portfull--0000003`, 0.25 vCPU, 0.5 GiB, min = max = 1 replica;
+      - that image was built from `main` after PR #12's merge;
+      - the rollback target is `e28f645`, the Playground's image. Its code runs fine on the new schema: `github_comment_id` is nullable, and it served both projects after the migration;
     - Log Analytics `portfull-logs`: 30 days, a 0.1 GB daily cap;
     - the Azure SQL server and database `portfull` (Basic), migrated and seeded, with the `portfull_app` login.
   - **About $10 a month.** The budget alert is $30 a month, at the billing-account scope.
@@ -45,13 +46,13 @@ Current development context for Portfull. Verify against the codebase and Git st
 
     `.env` and `.env.azure` sync to OneDrive with the repo.
   - **The SQL server's name is in Git history:** the hosting feature's `agent_plan.md`, merged in PR #8. It isn't in `docs/` or the current `agent_plan.md`. That's low risk with 32-character passwords.
-  - **Azure SQL is at migration `6aabfde81023`,** one behind `feature/client-updates` (`17d92bf0a6bf`), and holds two projects:
+  - **Azure SQL is at migration `17d92bf0a6bf`** (head, since 2026-12-06), and holds two projects:
     - Acme Bakery, with no repositories;
     - the Playground, with `its-bzak/portfull-playground` connected.
 
     There's no activity: the test issues' items were removed. `webhook_deliveries` keeps the test run's deliveries, which only serve to recognise redeliveries.
 
-    Both were seeded before the updates list: Acme Bakery has one note by "Jordan, your developer" and four next steps, and the Playground a note and three next steps. After the deploy, Acme Bakery's note shows as its only update and the next steps aren't shown; the Playground hides its updates. Task 3 replaces Acme Bakery's seeded note with real `/update` comments.
+    Both were seeded before the updates list: Acme Bakery has one note by "Jordan, your developer" and four next steps, and the Playground a note and three next steps. Since the deploy, Acme Bakery's note shows as its only update, its next steps aren't shown, and the Playground hides its updates. Task 3 replaces Acme Bakery's seeded note with real `/update` comments.
 - **The user's local database is at head (`17d92bf0a6bf`) and seeded with Acme Bakery only,** from the old seed (one note, four next steps):
   - no Playground project;
   - no repositories, activity or webhook deliveries.
@@ -100,6 +101,14 @@ Current development context for Portfull. Verify against the codebase and Git st
   - the server log had the outcomes ("notes changed") and no secret or message text;
   - the sample-mode "failure" is Chrome logging the API's intended 503.
 - **Harnesses (scratchpad, not the repo):** `serve.py` (the app on port 5055, no reloader), `updates_fixture.py` (throwaway `e2e-` projects; teardown removes them and the listed deliveries) and `updates_check.mjs` (CDP, signs deliveries with `E2E_SECRET`).
+- **Deployed on 2026-12-06:**
+  - Azure SQL migrated `6aabfde81023` → `17d92bf0a6bf` behind a temporary `dev-machine` rule, since removed; `alembic check` is clean;
+  - then the image `9052902`, as revision `portfull--0000003` (healthy, one replica, no errors in its log);
+  - verified: the API sends `notes` and no `nextSteps` or `latestNote`; in headless Chrome both pages go Live; Acme Bakery shows its seeded note as its only update, with no overflow at 390 px; the Playground hides its updates; no console errors.
+  - **Scripting gotchas:**
+    - `dotenv run` can't find a command given as a relative path (`.venv/Scripts/alembic.exe` gives "Command not found"): put `.venv/Scripts` on `PATH` and call `alembic` by name;
+    - once, a connection without a firewall rule reported success; five later probes were all refused, from a single address. Unexplained;
+    - Azure SQL's errors name the server and the client's IP: print only SQL error codes.
 - **Known limits:**
   - a late `created` delivery can overwrite a newer edit;
   - comments posted before the issue got its label aren't loaded (the backfill can fetch them);
@@ -342,7 +351,7 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 
 1. **Live feed:** done and merged (PR #9).
 2. **The Playground:** done, merged (PR #10) and deployed as `e28f645`. Renew its interaction limits before **2027-06-06**.
-3. **Task 1, developer updates:** built on `feature/client-updates`. Next: the user reviews, then push and open the PR; deploy after the hosted migration, with the user's go-ahead.
+3. **Task 1, developer updates:** done, merged (PR #12) and deployed as `9052902`.
 4. **Task 2, the backfill** (`agent_plan.md`).
 5. **Task 3, demo repositories:**
    - Register webhooks on the demo repositories, pointing at `https://<app host>/webhooks/github`, with `APP_GITHUB_WEBHOOK_SECRET`, including **Issue comments**.
