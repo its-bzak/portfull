@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** The Playground: open an issue on GitHub, watch it appear live
 **Branch:** `feature/playground`, created from `main` at `2f15ac5` (after the live feed PR, #9)
-**Status:** Plan approved by the user on 2026-12-06. Slice 1 (this plan) is in progress.
+**Status:** Slices 1–6 done: the Playground is live on Azure and measured (see [Deployment and results](#deployment-and-results-2026-12-06)). Slice 7 (docs) is next.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -75,15 +75,61 @@ The live feed built everything the Playground needs to receive and show events. 
 
 ## Done when
 
-- [ ] An issue opened on `its-bzak/portfull-playground` appears on `/projects/playground` without a reload, and the bot's close appears as "Resolved".
-- [ ] The Playground page shows "Try it live" with a link to the new-issue form, and hides the Progress block. Other projects show neither change.
-- [ ] The Playground shows only the last 24 hours of activity; other projects show their whole history (up to 50 items).
-- [ ] A page left open never shows more than 50 activity items.
-- [ ] `list-activity` prints titles safely, and `remove-activity` removes the given items.
-- [ ] The webhook sends only Issues events, interaction limits are on, and the webhook secret never appears in output or files.
-- [ ] Latency from creating a real issue to it appearing on the page, p50 and p95, is recorded.
-- [ ] `pytest` passes, with and without the local database.
+- [x] An issue opened on `its-bzak/portfull-playground` appears on `/projects/playground` without a reload, and the bot's close appears as "Resolved".
+- [x] The Playground page shows "Try it live" with a link to the new-issue form, and hides the Progress block. Other projects show neither change.
+- [x] The Playground shows only the last 24 hours of activity; other projects show their whole history (up to 50 items).
+- [x] A page left open never shows more than 50 activity items.
+- [x] `list-activity` prints titles safely, and `remove-activity` removes the given items.
+- [x] The webhook sends only Issues events, interaction limits are on, and the webhook secret never appears in output or files.
+- [x] Latency from creating a real issue to it appearing on the page, p50 and p95, is recorded.
+- [x] `pytest` passes, with and without the local database.
 - [ ] The docs from slice 7 are written.
+
+## Deployment and results (2026-12-06)
+
+**The Playground repository:** [`its-bzak/portfull-playground`](https://github.com/its-bzak/portfull-playground), GitHub ID 1486242118. Its local clone is `../portfull-playground`, beside this repository.
+- Public, with the wiki, projects and discussions off.
+- Blank issues are off: the web form offers only the `say-hello.md` template, whose title starts "Hello from ".
+- **The bot** (`.github/workflows/close-issue.yml`) closes each new issue as `completed` with a thank-you comment, about 20 s after it opens: the runner's start, then a 10-second pause. GitHub accepted the workflow and the template on the first push.
+
+**Azure:**
+- The migration `6aabfde81023` ran before the deploy; `alembic check` was clean afterwards.
+- Image `e28f645`, revision `portfull--0000002`: healthy, with the old revision stopped.
+- `seed-playground`, then `connect-repo its-bzak/portfull-playground --github-id 1486242118 --display-name "Playground" --project playground`.
+- The temporary firewall rule was removed afterwards; only `AllowAllWindowsAzureIps` is left.
+
+**The webhook:** ID 721577616, Issues events only, JSON. Its ping got 200, so the hosted app verified the secret.
+
+**Interaction limits:** "existing users" (no accounts younger than 24 hours), until **2027-06-06 20:31 UTC**.
+
+**Checked:**
+- Every delivery got 200: ping, opened, closed, and two that Portfull ignores.
+  - **GitHub sends an extra `issues` delivery with the action `status_changed`** alongside each open and close. Portfull ignores it, like any action it doesn't translate.
+  - Deleting an issue sends `deleted`, also ignored.
+- The hosted page, in headless Chrome:
+  - **Playground:** "Live" within 355 ms, the callout with the right link, no Progress block, and no overflow at 390 or 1280 px.
+  - **Acme Bakery:** unchanged.
+  - No console messages.
+
+**Latency with real GitHub issues.** 10 issues were opened with `gh issue create`, 20 s apart, with the page open. Times run from `gh` returning (the issue exists) to the item in the page's DOM, on one clock:
+
+| | p50 | p95 | Range |
+|---|---|---|---|
+| "Added to the list: …" | 1.64 s | 2.07 s | 1.18–2.07 s |
+| "Resolved: …" (the bot) | 18.6 s | 22.6 s | 17.3–22.6 s |
+
+- **Almost all of the 1.6 s is GitHub's,** between the issue existing and the webhook being sent.
+  - The server's log puts its own work at p50 33 ms for both opened and closed (11 each, at most 54 ms).
+  - The live feed measured POST-to-DOM at p50 89 ms.
+  - The page showed each item within ±15 ms of GitHub's `delivered_at`, once this machine's clock offset was taken out. The offset was 1.06 s fast, measured with `w32tm`; Windows wasn't syncing the clock.
+- **"Within a second or two"** on the page and in the Playground's README holds.
+
+**Cleaned up:**
+- **The test items:** `list-activity` and `remove-activity` on Azure removed the 22 test items, from 11 issues. Before that, a list with an unknown ID was refused, and nothing was removed.
+- **The issues:** the 11 were deleted with `gh issue delete`.
+- **Secrets:** none in the Container Apps log, the Azure CLI's files or the scratchpad outputs.
+
+**`pytest`:** 335 passed with SQL Server. With `DATABASE_URL` blank, 257 passed and 78 were skipped.
 
 ## Out of scope
 
