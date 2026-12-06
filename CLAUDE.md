@@ -11,7 +11,7 @@
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The schema, the webhook endpoint, the status page API and the live activity feed (Socket.IO) are built: the page shows real data from SQL Server, and new activity appears without a reload. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The backfill is not built yet.
+**Current status:** MVP (in development). The schema, the webhook endpoint, the status page API and the live activity feed (Socket.IO) are built: the page shows real data from SQL Server, and new activity appears without a reload. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The Playground is live: issues opened on the public repository `its-bzak/portfull-playground` appear on `/projects/playground` (`docs/playground.md`). The backfill is not built yet.
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -60,23 +60,25 @@ Important architectural decisions:
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `connect-repo`; `python app/app.py` runs it with Socket.IO
+│   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `seed-playground`, `connect-repo`, `list-activity`, `remove-activity`; `python app/app.py` runs it with Socket.IO
 │   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), get_session(), check_connection()
 │   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
 │   ├── github_events.py  # Webhook signatures and event → plain-English translation (no Flask, no database)
 │   ├── deliveries.py     # record_delivery(): delivery dedup, activity storage, checks_state
 │   ├── webhooks.py       # Blueprint: POST /webhooks/github
-│   ├── status_page.py    # load_status_page(): a project's page data, shaped like web/demo-data.js; load_live_update()
+│   ├── status_page.py    # load_status_page(): a project's page data, shaped like web/demo-data.js (a playground: 24 hours, its links); load_live_update()
 │   ├── live.py           # Socket.IO: a room per project (project:<slug>); publish_delivery() after a stored delivery
 │   ├── api.py            # Blueprint: GET /api/projects/<slug> (404, 500, 503 with code database_not_configured)
 │   ├── repositories.py   # connect_repository() for `flask connect-repo`
-│   ├── seed.py           # Acme Bakery demo project (written progress only)
+│   ├── moderation.py     # list_activity(), remove_activity(), printable() for `list-activity` and `remove-activity`
+│   ├── seed.py           # The Acme Bakery demo project and the Playground (written content only)
 │   ├── requirements.txt  # Python dependencies (runtime and test)
 │   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
 │       └── payloads/     # Trimmed GitHub webhook payloads (placeholder repo octo-org/website)
 ├── docs/
 │   ├── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
 │   ├── deploy.md         # Azure: deploy, roll back, migrations, secrets, logs, costs, first-time setup
+│   ├── playground.md     # The Playground: its repository, bot, webhook, moderation, renewing its limits
 │   └── decisions/        # Architecture decision records (0001: hosting on Azure Container Apps)
 ├── web/                  # Frontend: static files served by Flask
 │   ├── index.html        # Client status page markup
@@ -105,6 +107,8 @@ portfull/
 
 Planned, not yet created: `docs/architecture.md`.
 
+Outside this repository: the Playground's repository, `its-bzak/portfull-playground`, cloned beside this one in `../portfull-playground`. It holds the issue template and the bot that closes issues, and no code.
+
 Important files:
 - `app/app.py` - Flask application entry point
 - `README.md` - Source of truth for MVP/V1 scope, roadmap and trade-offs
@@ -128,6 +132,9 @@ alembic check                                     # models and database match?
 flask --app app/app.py seed-demo                  # add the Acme Bakery demo project
 flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name "Website"
                                                   # connect a repo (--project defaults to acme-bakery)
+flask --app app/app.py seed-playground            # add the Playground project
+flask --app app/app.py list-activity              # recent activity with IDs (--project playground, --hours 24 by default)
+flask --app app/app.py remove-activity ID ID      # remove those items: all, or none if an ID is unknown
 
 # Start development server (http://127.0.0.1:5000, debug, Socket.IO over WebSockets; loads .env)
 python app/app.py
@@ -143,6 +150,7 @@ docker build -t ghcr.io/its-bzak/portfull:<sha> .
 docker push ghcr.io/its-bzak/portfull:<sha>
 az containerapp update -n portfull -g portfull-rg --image ghcr.io/its-bzak/portfull:<sha>
 dotenv -f .env.azure run -- alembic upgrade head  # hosted migrations: before the deploy, with a firewall rule for your IP
+dotenv -f .env.azure run -- flask --app app/app.py list-activity   # hosted moderation, the same way (docs/playground.md)
 
 # Run tests
 pytest            # from the repo root; config in pytest.ini
@@ -261,8 +269,10 @@ Security:
 - **Use `database.get_session()` through the module** (`import database`, then `database.get_session()`), not `from database import ...`: tests patch it with the rolled-back session (the `app_session` fixture), and `test_database.py` reloads the module, which replaces `DatabaseConfigError` with a new class.
 - **Timestamps must be timezone-aware:** `models.UtcDateTime` rejects naive datetimes and stores UTC in `DATETIMEOFFSET`. Use `datetime.now(UTC)`, never `datetime.utcnow()`.
 - **Use `Unicode()` for long text, not `UnicodeText`:** without a live connection SQLAlchemy compiles `UnicodeText` to the deprecated `NTEXT`; `Unicode()` with no length is `NVARCHAR(max)`.
+- **A new NOT NULL column needs a server default:** hosted migrations run before the deploy, while the old code still inserts rows that don't name the column. On SQL Server, dropping a column with a default needs `mssql_drop_default=True` in the downgrade (see the `is_playground` migration).
 - **Adding a value to a coded column** (`models.coded`) needs a hand-written migration that drops and re-creates its `CHECK` constraint: autogenerate doesn't detect it. `test_migrations.py` fails until that migration exists.
 - **Database tests use the local dev database,** inside a transaction that's rolled back (the `session` fixture). They fail, rather than skip, when the schema is behind: run `alembic upgrade head`.
+- **A CLI command that fails under `app_session` rolls back the test's own setup:** the command closes the shared session without committing, which rolls back to the savepoint the setup was written in. Call `app_session.commit()` after the setup (it only releases a savepoint; the test still rolls back), as `test_moderation.py` does.
 - **Use `127.0.0.1` in `DATABASE_URL`, not `localhost`:** on Windows `localhost` resolves to IPv6 `::1` first, and the container is published on IPv4 only, so connections time out.
 - **The SA password is set once:** SQL Server applies `MSSQL_SA_PASSWORD` only when its volume is created. After a change, the health check fails ("Password did not match"); reset with `docker compose down -v` (deletes data).
 - **`docker compose up -d --wait` exits with 1** because the one-shot `create-database` service exits. Use `docker compose up -d`, then `docker compose ps -a`.
@@ -275,6 +285,13 @@ Security:
   - Keep migrations compatible with the code already running: the old revision serves until the new one is ready.
   - Azure SQL's firewall admits only Azure services. Add your IP for the session, then remove it.
 - **`.env.azure` holds the production secrets** (gitignored by `.env.*`). Inspect it by names and lengths only, never values.
+- **The Playground** (`docs/playground.md`):
+  - **It's the one page that names its repository.** `status_page.serialize_playground()` sends the repository's URLs only for a project with `is_playground`; a client's page must never get them. `render.js` uses the link only if it's an `https://github.com/` URL.
+  - **Its 24-hour window applies when a page loads,** not to live updates.
+  - **`remove-activity` doesn't reach open pages:** it runs in its own process, which can't emit to the server's Socket.IO connections. Pages drop the items when they reload or reconnect.
+  - **Its bot must close issues with the reason `completed`,** or the close isn't shown. It must never expand issue text (`github.event.issue.title`, the body) in a `run:` step, only the number through `env:`.
+  - **The app's domain is written outside this repository:** in the bot's comment, the issue template, the Playground's README and homepage, and its webhook. Update them if the domain changes.
+  - **Its interaction limits expire 2027-06-06 20:31 UTC.** Renew them with the command in `docs/playground.md`.
 - **`az` on Windows is a `.cmd` file:** cmd.exe interprets `&` (in every database URL) and parentheses in its arguments, and values typed on a command line stay in shell history. Pass secrets as `"@file"` (quoted, for PowerShell) and delete the file.
 
 ## 12. Documentation
@@ -283,6 +300,7 @@ Additional documentation:
 - `docs/architecture.md` - Architecture details. Planned.
 - `docs/setup.md` - Environment setup (Docker SQL Server, ODBC driver; tunnel to come). Created.
 - `docs/deploy.md` - Hosting on Azure: deploys, migrations, secrets, logs, costs. Created.
+- `docs/playground.md` - The Playground: its repository, bot, webhook, moderation and renewals. Created.
 - `docs/decisions/` - Architecture decision records. Created; `0001` is hosting.
 
 Until then, `README.md` is the source of truth for scope, architecture and trade-offs.

@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** The Playground: open an issue on GitHub, watch it appear live
 **Branch:** `feature/playground`, created from `main` at `2f15ac5` (after the live feed PR, #9)
-**Status:** Slices 1–6 done: the Playground is live on Azure and measured (see [Deployment and results](#deployment-and-results-2026-12-06)). Slice 7 (docs) is next.
+**Status:** Done: all 7 slices. The Playground is live on Azure and measured (see [Deployment and results](#deployment-and-results-2026-12-06)). The branch waits to be pushed and opened as a PR.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -83,7 +83,7 @@ The live feed built everything the Playground needs to receive and show events. 
 - [x] The webhook sends only Issues events, interaction limits are on, and the webhook secret never appears in output or files.
 - [x] Latency from creating a real issue to it appearing on the page, p50 and p95, is recorded.
 - [x] `pytest` passes, with and without the local database.
-- [ ] The docs from slice 7 are written.
+- [x] The docs from slice 7 are written.
 
 ## Deployment and results (2026-12-06)
 

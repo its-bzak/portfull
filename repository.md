@@ -17,7 +17,8 @@ portfull                            (repository root)
 │   ├── live.py                     (Socket.IO: a room per project, publishing stored deliveries)
 │   ├── api.py                      (GET /api/projects/<slug>)
 │   ├── repositories.py             (connecting a GitHub repository to a project)
-│   ├── seed.py                     (Acme Bakery demo project)
+│   ├── moderation.py               (listing and removing activity, for the Playground)
+│   ├── seed.py                     (the Acme Bakery demo project and the Playground)
 │   └── app.py                      (serves web/ and /projects/<slug>; CLI commands; `python app/app.py`)
 │
 ├── migrations                      (Alembic schema migrations)
@@ -27,6 +28,7 @@ portfull                            (repository root)
 ├── docs
 │   ├── setup.md                    (local SQL Server in Docker)
 │   ├── deploy.md                   (hosting on Azure: deploys, migrations, secrets, costs)
+│   ├── playground.md               (the Playground: its repository, bot, webhook, moderation)
 │   └── decisions                   (architecture decision records)
 │       └── 0001-host-on-azure-container-apps.md
 │
@@ -58,3 +60,5 @@ portfull                            (repository root)
 ```
 
 Planned: `docs/architecture.md`.
+
+The Playground's issue template and bot live in their own repository, [`its-bzak/portfull-playground`](https://github.com/its-bzak/portfull-playground), cloned beside this one as `../portfull-playground`.

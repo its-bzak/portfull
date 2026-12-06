@@ -192,6 +192,40 @@ DELETE FROM repositories WHERE github_id = 9000000000101;
 
 Its activity is deleted with it. The rows in `webhook_deliveries` can stay: they're only used to recognise redeliveries.
 
+To remove only some activity, use `flask --app app/app.py list-activity --project acme-bakery`, then `remove-activity` with the IDs it shows.
+
+## Optional: a local Playground
+
+The hosted Playground ([playground.md](playground.md)) shows issues opened on a public repository. To work on its page locally, without GitHub, give your database a Playground and connect the placeholder repository to it instead of to Acme Bakery. If it's connected already, remove it first, as in [Remove the test repository](#remove-the-test-repository).
+
+```bash
+flask --app app/app.py seed-playground
+flask --app app/app.py connect-repo octo-org/website --github-id 9000000000101 --display-name "Playground" --project playground
+python app/app.py
+```
+
+Open http://127.0.0.1:5000/projects/playground. It shows "Try it live", whose link goes to the placeholder repository's new-issue form (which doesn't exist on GitHub), and no Progress block.
+
+A playground shows only the last 24 hours, so a test issue needs a current time. The payload files have fixed past times, so they would disappear from the page on reload. In the Python session from [Send a test delivery](#send-a-test-delivery), add this:
+
+```python
+import json, tempfile
+from datetime import UTC, datetime
+
+def send_issue(number, title):
+    payload = json.loads(Path("app/tests/payloads/issues_opened.json").read_text(encoding="utf-8"))
+    payload["issue"].update(number=number, title=title, created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as file:
+        json.dump(payload, file)
+    return send("issues", file.name)
+
+send_issue(101, "Hello from my machine")
+```
+
+"Added to the list: Hello from my machine" appears on the open page. Each issue needs its own number; the same number again is already stored. A page left open keeps at most 50 items.
+
+When you're done, remove the placeholder repository as above, and the Playground project with `DELETE FROM projects WHERE slug = 'playground';` (its note and next steps go with it).
+
 ## Optional: browse the database
 
 Any SQL Server client can connect while the container is running. In SQL Server Management Studio (SSMS), use these settings in the Connect dialog:
@@ -221,6 +255,9 @@ Then open **Databases → portfull** in Object Explorer. If SSMS lists a local i
 | `alembic check` | Report whether the database matches `app/models.py` |
 | `python app/app.py` | Start the app with live updates at http://127.0.0.1:5000 |
 | `flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name NAME` | Connect a GitHub repository to a project, so its webhook deliveries are stored |
+| `flask --app app/app.py seed-playground` | Add the Playground project (safe to run again) |
+| `flask --app app/app.py list-activity [--project SLUG] [--hours N]` | List a project's recent activity with IDs; the Playground's last 24 hours by default |
+| `flask --app app/app.py remove-activity ID...` | Remove those activity items; all of them, or none if an ID is unknown |
 
 ## Troubleshooting
 
