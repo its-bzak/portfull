@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The schema, the webhook endpoint, the status page API and the live activity feed (Socket.IO) are built: the page shows real data from SQL Server, and new activity appears without a reload. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The Playground is live: issues opened on the public repository `its-bzak/portfull-playground` appear on `/projects/playground` (`docs/playground.md`). The backfill is not built yet.
+**Current status:** MVP (in development). The schema, the webhook endpoint, the status page API and the live activity feed (Socket.IO) are built: the page shows real data from SQL Server, and new activity appears without a reload. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The Playground is live: issues opened on the public repository `its-bzak/portfull-playground` appear on `/projects/playground` (`docs/playground.md`). The developer's updates for the client are `/update` comments on a GitHub issue labelled `client-updates`; they replaced the seeded note and "What's next" (`docs/setup.md`). The backfill is not built yet.
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -55,14 +55,14 @@ Important architectural decisions:
 - **SQL Server from day one** — it is the production database (and matches the target employer's stack), so no throwaway SQLite migration later.
 - **Webhooks, not polling** — real-time updates are the product; polling would only approximate them and burn API rate limits. REST is used only for the one-time backfill (and a reconciliation job in V1).
 - **No authentication in the MVP** — the public demo must be explorable instantly. GitHub OAuth (developers) and magic links (clients) arrive in V1.
-- **Manual progress notes in the MVP** — AI-generated summaries are a V1 exploration, not a dependency.
+- **Developer updates written on GitHub** — `/update` comments, delivered by the same signed webhooks, so no login is needed. Milestones are still seeded by hand. AI-generated summaries are a V1 exploration, not a dependency.
 
 How a webhook delivery reaches an open page:
 1. `webhooks.py` refuses everything while `GITHUB_WEBHOOK_SECRET` is empty (500), verifies the signature over the raw body, validates the headers, and only then parses the JSON.
-2. `github_events.translate_event()` (pure: no Flask, no database) turns the supported events, `push`, `pull_request`, `issues` and `workflow_run` (`_TRANSLATORS`), into a `Translation`: activity with a plain-English title, a `kind` and a `source_key`, a `checks_state`, or a reason to ignore it. A malformed payload gets 400 before anything is stored. Titles are stored already translated, so changing the wording doesn't rewrite old activity.
-3. `deliveries.record_delivery()` deduplicates twice, in savepoints inside the route's transaction: by delivery ID (the primary key of `webhook_deliveries`), then by `(repository_id, source_key)` on `activity_events`. The second check catches a replayed body sent with a new delivery ID, and keeps the backfill and webhooks from storing the same event twice. Ignored deliveries and those from unconnected repositories are still recorded, and get 200.
-4. The route commits, then `live.publish_delivery()` emits `project-update` to the room `project:<slug>`, built by `status_page.load_live_update()`.
-5. In the browser, `index.js` loads `GET /api/projects/<slug>` through `api.js` and subscribes through `live.js`. It merges each update by activity `id`, and after a reconnect it reloads the whole project. `render.js` draws it.
+2. `github_events.translate_event()` (pure: no Flask, no database) turns the supported events, `push`, `pull_request`, `issues`, `issue_comment` and `workflow_run` (`_TRANSLATORS`), into a `Translation`: activity with a plain-English title, a `kind` and a `source_key`, a `checks_state`, a developer's note to write (a `DeveloperNote`, from an `/update` comment) or a comment whose note to remove, or a reason to ignore it. A malformed payload gets 400 before anything is stored. Titles are stored already translated, so changing the wording doesn't rewrite old activity.
+3. `deliveries.record_delivery()` deduplicates twice, in savepoints inside the route's transaction: by delivery ID (the primary key of `webhook_deliveries`), then by `(repository_id, source_key)` on `activity_events`. The second check catches a replayed body sent with a new delivery ID, and keeps the backfill and webhooks from storing the same event twice. Notes are written or removed by GitHub comment ID (`progress_notes.github_comment_id`), and `DeliveryResult.notes_changed` says so. Ignored deliveries and those from unconnected repositories are still recorded, and get 200.
+4. The route commits, then `live.publish_delivery()` emits `project-update` to the room `project:<slug>`, built by `status_page.load_live_update()`. When the notes changed, the update holds all of them (`notes`), so an edit or a removal needs no merging.
+5. In the browser, `index.js` loads `GET /api/projects/<slug>` through `api.js` and subscribes through `live.js`. It merges each update's activity by `id`, redraws the notes when the update has them, and after a reconnect reloads the whole project. `render.js` draws it.
 
 Contracts between the backend and `web/`:
 - Code values in `models.py` must equal the keys of their objects in `web/render.js`: `PROJECT_STATUSES`, `CHECKS_STATES` (`CHECK_STATES` in `render.js`), `MILESTONE_STATES` (`MILESTONE_STATE_TEXT`) and `ACTIVITY_KINDS` (`test_models.py`).
@@ -78,7 +78,7 @@ portfull/
 │   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `seed-playground`, `connect-repo`, `list-activity`, `remove-activity`; `python app/app.py` runs it with Socket.IO
 │   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), get_session(), check_connection()
 │   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
-│   ├── github_events.py  # Webhook signatures and event → plain-English translation (no Flask, no database)
+│   ├── github_events.py  # Webhook signatures; event → plain-English activity, /update comment → developer note (no Flask, no database)
 │   ├── deliveries.py     # record_delivery(): delivery dedup, activity storage, checks_state
 │   ├── webhooks.py       # Blueprint: POST /webhooks/github
 │   ├── status_page.py    # load_status_page(): a project's page data, shaped like web/demo-data.js (a playground: 24 hours, its links); load_live_update()
@@ -86,7 +86,7 @@ portfull/
 │   ├── api.py            # Blueprint: GET /api/projects/<slug> (404, 500, 503 with code database_not_configured)
 │   ├── repositories.py   # connect_repository() for `flask connect-repo`
 │   ├── moderation.py     # list_activity(), remove_activity(), describe(), printable() for `list-activity` and `remove-activity`
-│   ├── seed.py           # The Acme Bakery demo project and the Playground (written content only)
+│   ├── seed.py           # The Acme Bakery demo project (milestones, notes worded as demo-data.js) and the Playground
 │   ├── requirements.txt  # Python dependencies (runtime and test)
 │   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
 │       └── payloads/     # Trimmed GitHub webhook payloads (placeholder repo octo-org/website)
@@ -235,7 +235,7 @@ For complex tasks:
 - Do not claim tests passed unless they were actually executed.
 - Report tests that could not be run.
 
-Webhook handling must be tested for at least: a valid delivery, a missing or invalid signature, a duplicate delivery ID, and each supported event type (`push`, `pull_request`, `issues`, `workflow_run`). Payload fixtures live in `app/tests/payloads/` and use the placeholder repository `octo-org/website` (ID `9000000000101`); load them with the `load_payload` fixture.
+Webhook handling must be tested for at least: a valid delivery, a missing or invalid signature, a duplicate delivery ID, and each supported event type (`push`, `pull_request`, `issues`, `issue_comment`, `workflow_run`). Payload fixtures live in `app/tests/payloads/` and use the placeholder repository `octo-org/website` (ID `9000000000101`); load them with the `load_payload` fixture.
 
 ## 9. Git Conventions
 
@@ -288,6 +288,12 @@ Security:
 - **Timestamps must be timezone-aware:** `models.UtcDateTime` rejects naive datetimes and stores UTC in `DATETIMEOFFSET`. Use `datetime.now(UTC)`, never `datetime.utcnow()`.
 - **Use `Unicode()` for long text, not `UnicodeText`:** without a live connection SQLAlchemy compiles `UnicodeText` to the deprecated `NTEXT`; `Unicode()` with no length is `NVARCHAR(max)`.
 - **A new NOT NULL column needs a server default:** hosted migrations run before the deploy, while the old code still inserts rows that don't name the column. On SQL Server, dropping a column with a default needs `mssql_drop_default=True` in the downgrade (see the `is_playground` migration).
+- **Developer updates** (`docs/setup.md`, "Send a developer update"):
+  - A comment counts only on an issue labelled `client-updates` (not a pull request), starting with `/update`, by an author whose `comment.author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. Check the comment's author, never the `sender`: the sender of an edit can be someone else.
+  - `progress_notes.github_comment_id` has a **filtered** unique index (`WHERE github_comment_id IS NOT NULL`): SQL Server allows only one NULL in a UNIQUE constraint, and seeded notes have none. Use the same pattern for any other nullable unique column.
+  - Notes belong to the project, not the repository: removing a repository leaves its notes.
+  - Messages are plain text, shown with `white-space: pre-line`. Don't render their Markdown: that would need `innerHTML`.
+- **`next_steps` is no longer read or shown,** but the table and `NextStep` stay: dropping them in the same deploy would break the revision still running between the migration and the deploy. Drop them in a later migration, once no running code reads them.
 - **Adding a value to a coded column** (`models.coded`) needs a hand-written migration that drops and re-creates its `CHECK` constraint: autogenerate doesn't detect it. `test_migrations.py` fails until that migration exists.
 - **Database tests use the local dev database,** inside a transaction that's rolled back (the `session` fixture). They fail, rather than skip, when the schema is behind: run `alembic upgrade head`.
 - **A CLI command that fails under `app_session` rolls back the test's own setup:** the command closes the shared session without committing, which rolls back to the savepoint the setup was written in. Call `app_session.commit()` after the setup (it only releases a savepoint; the test still rolls back), as `test_moderation.py` does.

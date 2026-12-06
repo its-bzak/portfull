@@ -16,12 +16,13 @@ Current development context for Portfull. Verify against the codebase and Git st
   - The status page API (PR #7, `1d066ed`), including the `.env.example` fix: every variable listed, with **empty** values, never placeholders.
   - Hosting on Azure (PR #8, merged as `4352315`).
   - The live activity feed (PR #9, merged as `2f15ac5`).
+  - The Playground (PR #10, merged as `6838182`).
 - **Branches:**
-  - `main` at `2f15ac5`, the same as `origin/main`.
-  - `feature/playground`: the current feature, 6 commits on `main` plus the docs commit, **not pushed yet**. See "The Playground" below.
-  - `feature/live-feed`, `feature/azure-hosting` and `feature/status-page-api` are merged and can be deleted, locally and on origin.
+  - `main` at `6838182`, the same as `origin/main` and GitHub (checked with `git ls-remote` on 2026-12-06). GitHub has no other branches.
+  - `feature/client-updates`: the current feature, task 1 in `agent_plan.md`, 8 commits on `main`, **not pushed yet**. See "Client updates" below.
+  - `feature/playground`, `feature/live-feed`, `feature/azure-hosting` and `feature/status-page-api` are merged. They're gone from GitHub; the local branches and their stale `origin/` refs can be deleted (`git fetch --prune`).
   - **The GitHub CLI is installed,** logged in as `its-bzak` with the `repo` and `workflow` scopes. It isn't on the PATH of Claude's shells: call `C:\Program Files\GitHub CLI\gh.exe`. PRs can now be opened with `gh pr create`.
-- **Current feature: the Playground, on `feature/playground`.** It's built, deployed, measured and documented, and waits for the user to push the branch and open the PR.
+- **Current feature: updates from the developer, on `feature/client-updates`.** Built, tested locally (unit, database and headless Chrome) and documented. **Not deployed:** the deploy waits for the user's go-ahead, and the hosted migration `17d92bf0a6bf` must run first.
 - **Hosting on Azure:**
   - **Live:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
   - **Azure Container Apps, not App Service:**
@@ -44,17 +45,19 @@ Current development context for Portfull. Verify against the codebase and Git st
 
     `.env` and `.env.azure` sync to OneDrive with the repo.
   - **The SQL server's name is in Git history:** the hosting feature's `agent_plan.md`, merged in PR #8. It isn't in `docs/` or the current `agent_plan.md`. That's low risk with 32-character passwords.
-  - **Azure SQL is at migration `6aabfde81023`** and holds two projects:
+  - **Azure SQL is at migration `6aabfde81023`,** one behind `feature/client-updates` (`17d92bf0a6bf`), and holds two projects:
     - Acme Bakery, with no repositories;
     - the Playground, with `its-bzak/portfull-playground` connected.
 
     There's no activity: the test issues' items were removed. `webhook_deliveries` keeps the test run's deliveries, which only serve to recognise redeliveries.
-- **The user's local database is at head (`6aabfde81023`) and seeded with Acme Bakery only:**
+
+    Both were seeded before the updates list: Acme Bakery has one note by "Jordan, your developer" and four next steps, and the Playground a note and three next steps. After the deploy, Acme Bakery's note shows as its only update and the next steps aren't shown; the Playground hides its updates. Task 3 replaces Acme Bakery's seeded note with real `/update` comments.
+- **The user's local database is at head (`17d92bf0a6bf`) and seeded with Acme Bakery only,** from the old seed (one note, four next steps):
   - no Playground project;
   - no repositories, activity or webhook deliveries.
 
   Every end-to-end check removed its test rows.
-- **Tests (2026-12-06, `feature/playground`):** 335 passed with SQL Server running. With `DATABASE_URL` blank, 257 pass and 78 are skipped.
+- **Tests (2026-12-06, `feature/client-updates`):** 429 passed with SQL Server running. With `DATABASE_URL` blank, 324 pass and 105 are skipped.
 - **This machine's clock is about 1.06 s fast,** and Windows isn't syncing it (`w32tm /query /status`: "Local CMOS Clock"). Times compared with another machine's clock, such as GitHub's `delivered_at`, carry that offset. Fixing it needs an administrator: `w32tm /resync`.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
 - **This machine:**
@@ -69,12 +72,39 @@ Current development context for Portfull. Verify against the codebase and Git st
   Flask-SocketIO brings python-socketio 5.19.0 and python-engineio 4.15.2. Python 3.11+ is required.
 - **`web/`** is the client status page, at `/projects/<slug>`.
   - It loads the project from `GET /api/projects/<slug>` through `web/api.js`, and shows `demo-data.js` only when the API says no database is configured.
-  - For a real project, `index.js` then subscribes through `web/live.js` and applies each `project-update`.
+  - For a real project, `index.js` then subscribes through `web/live.js` and applies each `project-update`: new activity, the repositories' checks, and the whole notes list when it changed.
   - `render.js` is DOM-only.
 - **The dev server is `python app/app.py`** (Socket.IO over WebSockets). `flask run` falls back to long-polling.
 - **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
 - **Not built yet:** the backfill.
 - **The user's `.env`** has `DATABASE_URL` and `MSSQL_SA_PASSWORD` set, but no `GITHUB_WEBHOOK_SECRET`. Until it's set, the webhook endpoint answers 500 locally, by design. This was checked with lengths and booleans only.
+
+## Client updates (2026-12-06)
+
+- **Built, on `feature/client-updates`, one commit per slice:**
+  - `9c550ff` the plan (`agent_plan.md`, task 1), and `b1faa71` the `/init` edits to CLAUDE.md;
+  - `203cc38` `progress_notes.github_comment_id`, with a filtered unique index (migration `17d92bf0a6bf`);
+  - `b90aaf7` `github_events.py`: `issue_comment` → `DeveloperNote`, plus three payload fixtures;
+  - `492ca5c` `deliveries.py`: upsert by comment ID, removal, `DeliveryResult.notes_changed`;
+  - `8002bab` the API's `notes` (20 newest) instead of `latestNote` and `nextSteps`, and notes in live updates;
+  - `9ac1149` the page: "Updates from your developer", 5 shown then "Show N earlier updates"; the seeds;
+  - then the docs: README, `docs/setup.md`, `docs/playground.md`, CLAUDE.md and this file.
+- **User decisions (2026-12-06):**
+  - the updates replace the note callout and "What's next"; Progress stays seeded, and **GitHub milestones are out of task 1** (moved to "After these" in `agent_plan.md`);
+  - the author shown is the commenter's GitHub username;
+  - edits and deletions on GitHub follow through live.
+- **Claude's calls, approved with the plan:** the label `client-updates`; comments on pull requests ignored; plain text, no Markdown; the labelled issue stays out of Recent activity; the Playground hides the updates; `next_steps` stays in the database, unused, until a later migration.
+- **Changed while building:** removal and upsert match the note by comment ID alone (unique across GitHub), not within the project as planned; the note follows its repository's project.
+- **Verified locally (headless Chrome, scratchpad harness, 24 live and 10 sample checks):**
+  - posting, editing, redelivering, a stranger's comment, markup as text, 8 notes with the toggle kept open across a live redraw, deletion, an edit removing `/update`, a reload matching the live page, 390 px without overflow, and a playground with the section hidden;
+  - the server log had the outcomes ("notes changed") and no secret or message text;
+  - the sample-mode "failure" is Chrome logging the API's intended 503.
+- **Harnesses (scratchpad, not the repo):** `serve.py` (the app on port 5055, no reloader), `updates_fixture.py` (throwaway `e2e-` projects; teardown removes them and the listed deliveries) and `updates_check.mjs` (CDP, signs deliveries with `E2E_SECRET`).
+- **Known limits:**
+  - a late `created` delivery can overwrite a newer edit;
+  - comments posted before the issue got its label aren't loaded (the backfill can fetch them);
+  - removing the label leaves the messages up;
+  - removing a repository leaves its notes, which belong to the project.
 
 ## The Playground (2026-12-06)
 
@@ -311,12 +341,15 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 ## Next steps (agreed priority, 2026-12-06)
 
 1. **Live feed:** done and merged (PR #9).
-2. **The Playground:** done, and deployed as `e28f645`. The user pushes `feature/playground` and opens the PR into `main`. Renew its interaction limits before **2027-06-06**.
-3. **Demo repositories:**
-   - Register webhooks on the demo repositories, pointing at `https://<app host>/webhooks/github`, with `APP_GITHUB_WEBHOOK_SECRET`.
+2. **The Playground:** done, merged (PR #10) and deployed as `e28f645`. Renew its interaction limits before **2027-06-06**.
+3. **Task 1, developer updates:** built on `feature/client-updates`. Next: the user reviews, then push and open the PR; deploy after the hosted migration, with the user's go-ahead.
+4. **Task 2, the backfill** (`agent_plan.md`).
+5. **Task 3, demo repositories:**
+   - Register webhooks on the demo repositories, pointing at `https://<app host>/webhooks/github`, with `APP_GITHUB_WEBHOOK_SECRET`, including **Issue comments**.
+   - Create each repository's `client-updates` issue with its label (`docs/setup.md`), and post real `/update` comments.
    - Connect the repositories (with their GitHub IDs) through `dotenv -f .env.azure run -- flask ... connect-repo`, with a temporary firewall rule.
    - Backfill their history.
-4. **README** screenshot and motivation. The demo link is in.
+6. **README** screenshot and motivation. The demo link is in.
 
 ## Open questions
 

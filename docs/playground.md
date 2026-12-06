@@ -8,11 +8,11 @@ This page covers how the Playground is set up and how to run it: moderation, ren
 
 | Part | Where | What it does |
 |---|---|---|
-| The project | `playground` in Azure SQL, `projects.is_playground = 1` | Created by `flask seed-playground`: a note and three next steps that explain how to try it, and no milestones |
+| The project | `playground` in Azure SQL, `projects.is_playground = 1` | Created by `flask seed-playground`, with no milestones or notes: its "Try it live" text explains it. The hosted one was seeded earlier with a note and three next steps, which stay in the database but aren't shown |
 | The repository | `its-bzak/portfull-playground` (GitHub ID 1486242118); local clone in `../portfull-playground` | Holds a README, the `say-hello.md` issue template and the bot. No code |
 | The issue template | `.github/ISSUE_TEMPLATE/say-hello.md` | The title starts "Hello from ". `config.yml` turns blank issues off, so the web form always shows the template and its note that titles are public |
 | The bot | `.github/workflows/close-issue.yml` | Closes each new issue as `completed`, with a thank-you comment, about 20 seconds after it's opened |
-| The webhook | On the repository, ID 721577616 | Sends Issues events only, as JSON, to `/webhooks/github`, signed with the app's `GITHUB_WEBHOOK_SECRET` |
+| The webhook | On the repository, ID 721577616 | Sends Issues events only, as JSON, to `/webhooks/github`, signed with the app's `GITHUB_WEBHOOK_SECRET`. Not Issue comments: a playground has no developer updates |
 | Interaction limits | On the repository | "Existing users": accounts younger than 24 hours can't open issues. **They expire 2027-06-06 20:31 UTC** and must be renewed |
 
 ### How a playground page differs
@@ -23,7 +23,7 @@ The API and the page treat a project with `is_playground` differently from a cli
   - The window applies when a page loads, not to live updates. An older item that arrives live, such as a delivery resent days later, shows on open pages until they reload.
 - **A `playground` object in the API's answer,** with `repositoryUrl` and `newIssueUrl`. This is the one place a repository's name leaves the server: a client's page never shows which repositories are behind it. Every other project gets `playground: null`.
 - **"Try it live":** a callout whose text is static markup. Only the link's `href` comes from the API, and the page uses it only if it's an `https://github.com/` URL.
-- **No Progress block,** because a playground has no stages.
+- **No Progress block and no "Updates from your developer",** because a playground has no stages and no developer writing to a client.
 
 ## What a visitor sees
 

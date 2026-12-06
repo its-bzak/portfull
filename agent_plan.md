@@ -4,7 +4,7 @@ The goal, scope and definition of done for the work in progress. This file is re
 
 **Feature:** Finishing the MVP: the next three tasks
 **Branch:** each task gets its own branch from `main` (at `6838182`, after the Playground PR, #10). Task 1 is on `feature/client-updates`.
-**Status:** Task 1 in progress: its detailed plan below was approved by the user on 2026-12-06. When a task starts, its detailed plan (slices, tests, gotchas) is written under it and approved by the user first.
+**Status:** Task 1 built and verified locally on 2026-12-06 (slices 0–6); slice 7, the deploy, waits for the user's go-ahead. Its plan below was approved by the user on 2026-12-06. When a task starts, its detailed plan (slices, tests, gotchas) is written under it and approved by the user first.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -80,11 +80,12 @@ Tick the MVP roadmap's last items by the MVP target, December 10, 2026:
 - Taking the label off the issue leaves its messages up.
 
 **Done when:**
-- [ ] Posting, editing and deleting an `/update` comment each show on an open page without a reload.
-- [ ] The page lists the developer's updates, newest first, with "Show earlier updates" after the 5th.
-- [ ] A comment from someone without write access, or on an unlabelled issue, changes nothing.
-- [ ] Each `issue_comment` action is tested: a valid delivery, an ignored one, and a redelivery (CLAUDE.md §8).
-- [ ] The README item is ticked, and the docs are updated.
+- [x] Posting, editing and deleting an `/update` comment each show on an open page without a reload. Verified locally with signed deliveries in headless Chrome; a real comment on GitHub is checked in task 3.
+- [x] The page lists the developer's updates, newest first, with "Show earlier updates" after the 5th.
+- [x] A comment from someone without write access, or on an unlabelled issue, changes nothing.
+- [x] Each `issue_comment` action is tested: a valid delivery, an ignored one, and a redelivery (CLAUDE.md §8).
+- [x] The README item is ticked, and the docs are updated.
+- [ ] Deployed: the hosted migration `17d92bf0a6bf`, then the image (slice 7).
 
 ## Task 2: the backfill
 

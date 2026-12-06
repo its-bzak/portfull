@@ -171,6 +171,41 @@ The other payloads are `pull_request_opened.json` (event `pull_request`), `issue
 
 Each stored event appears on the open Acme Bakery page right away, highlighted, without a reload, and "Website (test)" is listed under Parts. A `workflow_run` updates the Parts row's checks. Duplicate and ignored deliveries change nothing. If the app stops, the header shows "Reconnecting…". When the app is back, the page reloads the project, so it also shows anything stored in the meantime.
 
+### Send a developer update
+
+The developer writes updates for the client as comments on a GitHub issue labelled `client-updates`, each starting with `/update`. The `issue_comment_*.json` payloads are one such comment on issue #3. Send them in order, with the Acme Bakery page open:
+
+| Call | Response | On the page |
+|---|---|---|
+| `send("issue_comment", "app/tests/payloads/issue_comment_created.json")` | `200 {"activity":0,"status":"stored"}` | The message appears at the top of "Updates from your developer", highlighted |
+| `send("issue_comment", "app/tests/payloads/issue_comment_edited.json")` | the same | The message changes in place |
+| `send("issue_comment", "app/tests/payloads/issue_comment_deleted.json")` | the same | The message is gone |
+
+A comment counts only when all of these hold:
+- it's on an issue labelled `client-updates`, not on a pull request;
+- it starts with `/update` (in any case), followed by the message;
+- its author can write to the repository: `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`.
+
+Anything else is `ignored`, with the reason. Editing `/update` out of a comment removes its message. The app's log line for a delivery ends with "notes changed" when the page's updates changed; it never contains the message.
+
+### Writing updates on a real repository
+
+1. Add **Issue comments** to the repository webhook's events, alongside Pushes, Pull requests, Issues and Workflow runs. The Playground's webhook stays on Issues only ([playground.md](playground.md)).
+2. Create the label, then the issue with the label already on it. An issue that carries the label when it's opened stays out of Recent activity; one labelled later shows there once.
+
+   ```bash
+   gh label create client-updates --repo OWNER/NAME --description "Comments starting with /update appear on the client's status page"
+   gh issue create --repo OWNER/NAME --label client-updates --title "Updates for the client" --body "Comments that start with /update appear on the client's status page."
+   ```
+
+3. Post each update as a comment on that issue:
+
+   ```bash
+   gh issue comment NUMBER --repo OWNER/NAME --body "/update Card payments work now. Try an order!"
+   ```
+
+The page shows the message as plain text with its line breaks, under your GitHub username, and doesn't render Markdown. Comments posted before the issue had its label aren't loaded. Removing the label leaves the messages already shown.
+
 The endpoint's other answers:
 
 | Status | When |
@@ -190,7 +225,13 @@ When you're done, remove the placeholder repository. There's no command for this
 DELETE FROM repositories WHERE github_id = 9000000000101;
 ```
 
-Its activity is deleted with it. The rows in `webhook_deliveries` can stay: they're only used to recognise redeliveries.
+Its activity is deleted with it. Messages from `/update` comments belong to the project, not the repository, so remove the test comment's message too:
+
+```sql
+DELETE FROM progress_notes WHERE github_comment_id = 9000000000501;
+```
+
+The rows in `webhook_deliveries` can stay: they're only used to recognise redeliveries.
 
 To remove only some activity, use `flask --app app/app.py list-activity --project acme-bakery`, then `remove-activity` with the IDs it shows.
 
