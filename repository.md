@@ -8,7 +8,13 @@ portfull                            (repository root)
 │   ├── tests                       (pytest tests; conftest.py loads .env)
 │   ├── requirements.txt
 │   ├── database.py                 (SQL Server connection)
+│   ├── models.py                   (database tables, as SQLAlchemy models)
+│   ├── seed.py                     (Acme Bakery demo project)
 │   └── app.py                      (serves web/ at the site root)
+│
+├── migrations                      (Alembic schema migrations)
+│   ├── versions                    (one file per migration)
+│   └── env.py
 │
 ├── docs
 │   └── setup.md                    (local SQL Server in Docker)
@@ -25,6 +31,7 @@ portfull                            (repository root)
 ├── .venv                           (python virtual environment, not committed)
 ├── .env.example
 ├── .gitignore
+├── alembic.ini                     (Alembic config)
 ├── compose.yaml                    (local SQL Server for development)
 ├── pytest.ini
 ├── CLAUDE.md                       (project rules for Claude Code)
@@ -34,4 +41,4 @@ portfull                            (repository root)
 └── README.md
 ```
 
-Planned: `docs/architecture.md`, `docs/decisions/` (decision records) and Alembic `migrations/`.
+Planned: `docs/architecture.md` and `docs/decisions/` (decision records).

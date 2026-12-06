@@ -2,28 +2,44 @@
 
 Current development context for Portfull. Verify against the codebase and Git state before relying on it. Permanent rules live in `CLAUDE.md`.
 
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ## Current state
 
-- The client status page skeleton was merged into `main` as PR #2 (`066e074`). Work continues on `feature/database-models`, which was created from that commit.
-- **Feature in progress:** run SQL Server locally and connect the app to it (`agent_plan.md`). It's **implemented, verified and committed on `feature/database-models`**, and in review as a pull request into `main`:
-  - `compose.yaml` runs SQL Server 2022 plus a one-shot `create-database` step.
-  - `app/database.py` provides a lazy engine and `check_connection()`.
-  - `app/tests/test_database.py` has 4 unit tests and 1 integration test, which is skipped without `DATABASE_URL`.
-  - New `docs/setup.md`.
-  - The user's own `.env` now has `MSSQL_SA_PASSWORD` and `DATABASE_URL`, and the `portfull` stack runs on it: `sqlserver` is healthy, `pytest -m database` passes, and the full suite has 9 passed.
-  - The SA password was rotated once with `docker compose down -v`, because the first one was shown in a Compose parse error.
-  - `docs/setup.md` gained a password generator, an SSMS connection section, and troubleshooting for `Login failed` and doubled quotes in `.env`.
-- Docker Desktop 4.101.0 is installed per user (in `AppData\Local\Programs\DockerDesktop`). Engine 29.10.1 runs on linux/amd64 with the WSL 2 backend, and `hello-world` ran. This machine is AMD64 (Intel i7-13700H) and has ODBC Driver 17 and 18 for SQL Server.
-- A local **SQL Server Express** instance (`MSSQL$SQLEXPRESS`) is also running on this machine. It doesn't use port 1433, so it doesn't conflict with the container.
-- `app/app.py` serves `web/` at the site root (`/` returns `index.html`). `app/requirements.txt` pins Flask 3.1.3, SQLAlchemy 2.1.10, pyodbc 5.5.0, python-dotenv 1.2.4 and pytest 9.2.0. Python 3.11+ is required.
-- `web/` is the client status page: two-pane layout, with written progress (milestone stepper, latest note, next steps) on the left and the activity feed on the right. It renders `demo-data.js` until the API exists. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
-- `app/tests/test_routes.py` has 4 passing route and MIME tests. `pytest.ini` is at the root and registers the `database` marker.
-- `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
-- No models, migrations, webhook endpoint or Socket.IO code yet. Not deployed yet.
-- **Next feature:** Schema v1, meaning SQLAlchemy models and the first Alembic migration, on its own branch.
-  - Remember SQL Server allows only one NULL in a UNIQUE column. Use a separate `webhook_deliveries` table keyed by `X-GitHub-Delivery` rather than a nullable unique `delivery_id` on events, because backfilled events have no delivery ID.
+- **Merged into `main`:** the status page skeleton (PR #2) and the local SQL Server connection (PR #3, `c95d07a`).
+- **Feature in progress:** Schema v1 (`agent_plan.md`) on `feature/schema-v1`, created from `c95d07a`. It's **implemented, verified and committed in five slices; not pushed, no PR yet.**
+  - `app/models.py`: 7 tables.
+  - `alembic.ini` and `migrations/`: migration `8b10832b8e63`.
+  - `app/seed.py`: the `flask seed-demo` command.
+  - Tests and docs.
+- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project.
+- **Tests:** the full suite has 58 passed with SQL Server running. With `DATABASE_URL` blank, 40 pass and 14 are skipped.
+- **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
+- **This machine:**
+  - Docker Desktop 4.101.0 is installed per user, in `AppData\Local\Programs\DockerDesktop`.
+  - AMD64 processor; ODBC Driver 17 and 18 for SQL Server.
+  - A separate SQL Server Express instance (`MSSQL$SQLEXPRESS`) also runs here. It isn't on port 1433, so it doesn't conflict with the container.
+- **`app/requirements.txt`** pins Flask 3.1.3, SQLAlchemy 2.1.10, pyodbc 5.5.0, alembic 1.20.1, python-dotenv 1.2.4 and pytest 9.2.0. Python 3.11+ is required.
+- **`web/`** is the client status page. It still renders `demo-data.js`; the API that will replace it isn't built. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
+- **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
+- **Not built yet:** the webhook endpoint, the backfill, the API and Socket.IO. Nothing is deployed.
+
+## Schema v1 (2026-12-06)
+
+- **Tables:**
+  - GitHub activity: `projects`, `repositories`, `activity_events`, `webhook_deliveries`.
+  - Client communication: `milestones`, `progress_notes`, `next_steps`.
+  - `agent_plan.md` lists the columns.
+- **Decisions, made by Claude while implementing; the user hasn't reviewed them yet:**
+  - **Deduplication:** `webhook_deliveries` is keyed by `X-GitHub-Delivery` (`UNIQUEIDENTIFIER`). Activity events also have a natural key, (`repository_id`, `source_key`), so the backfill and webhooks can't store the same event twice. The webhook feature must define the `source_key` format, for example `pull_request:42:merged`, `push:<after sha>` or `issue:17:closed:<closed_at>`. The format must let an issue that's closed, reopened and closed again record both closes.
+  - **Titles:** stored already translated into plain English. Changing the wording later doesn't rewrite old events.
+  - **Timestamps:** `DATETIMEOFFSET` through `models.UtcDateTime`, which rejects naive datetimes and converts aware ones to UTC.
+  - **Repositories:** matched by `github_id`, which survives renames, not by `full_name`. `checks_state` is NULL until CI reports.
+  - **Codes:** status, state, kind and checks are `VARCHAR(32)` plus named CHECK constraints. `test_models.py` checks the values against the keys in `web/render.js`.
+  - **Constraint names:** a naming convention in `models.py`. The first migration was edited by hand so its CHECK constraint names don't depend on that convention.
+  - **No `updated_at` on projects:** the API should work out "last updated" from the newest activity or note.
+- **Not in the seed:** repositories and activity. Connecting real repositories, with their GitHub IDs, is part of the backfill feature.
+- **Security note for the webhook feature:** `X-GitHub-Delivery` isn't covered by the HMAC signature. A captured signed body replayed with a new delivery ID would pass delivery deduplication; `source_key` is the second line of defence.
 
 ## UI skeleton (2026-12-05)
 
@@ -45,18 +61,25 @@ Current development context for Portfull. Verify against the codebase and Git st
 - **Client view in the MVP** uses manually written progress notes and next steps.
 - **Demo:** "Acme Bakery" project backed by 2–3 real GitHub repositories, public with no login. Webhooks are registered manually on the demo repos.
 
-## Next steps (MVP roadmap order)
+## Next steps (agreed priority, 2026-12-06)
 
-1. Deploy a working hello-world application.
-2. Run SQL Server locally in Docker; provision a hosted instance.
-3. Add dependencies; create SQLAlchemy models and the first Alembic migration.
-4. Build the webhook endpoint (signature verification, delivery deduplication).
-5. Backfill repository history through the GitHub REST API.
-6. Live activity feed with Socket.IO.
-7. Client-facing status page with manual progress notes and next steps.
-8. pytest tests for webhook handling.
-9. Configure demo repos, register webhooks, deploy the public demo.
-10. README screenshot, demo link and motivation.
+1. **Push `feature/schema-v1` and open a PR into `main`,** when the user asks.
+2. **Webhook endpoint:**
+   - `POST /webhooks/github`.
+   - Signature verification with `hmac.compare_digest` over `request.get_data()`.
+   - Delivery deduplication through `webhook_deliveries`.
+   - Translation of push, pull request, issue and CI events into `kind` and a plain-English title.
+   - Tests for a valid delivery, a missing or invalid signature, a duplicate delivery and each event type.
+3. **Hosting:**
+   - Choose a host (it must run the ODBC driver and support WebSockets).
+   - Provision the hosted SQL Server, run `alembic upgrade head` there, and deploy.
+   - Record the decision as the first ADR.
+4. **Socket.IO** live feed.
+5. **Status page API** replacing `demo-data.js`.
+6. **Demo repositories:**
+   - Choose a tunnel and register webhooks on the demo repositories.
+   - Connect the repositories (with their GitHub IDs) and backfill their history.
+7. **README** screenshot, demo link and motivation.
 
 ## Open questions
 
