@@ -27,7 +27,7 @@ Then set two values in `.env`. You don't look these up anywhere: you make up the
   python -c "import secrets, string; print(''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20)))"
   ```
 
-- `DATABASE_URL`: replace `<password>` in the example URL with the same password.
+- `DATABASE_URL`: replace `<MSSQL_SA_PASSWORD>` in the example URL with the same password.
 
 ```
 MSSQL_SA_PASSWORD='YourPasswordHere1'
