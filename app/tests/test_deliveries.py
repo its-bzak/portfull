@@ -187,3 +187,20 @@ def test_checks_state_changes_even_when_the_activity_is_already_stored(
     assert result.stored == []
     assert session.get(models.Repository, repository.id).checks_state == "passing"
     assert len(events_of(session, repository)) == 1
+
+
+def test_only_stored_results_name_their_repository(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    # The live feed uses it to find the pages to update, even for a change of
+    # checks with no activity.
+    delivery_id = uuid4()
+    started = translate("workflow_run", "workflow_run_completed", action="in_progress")
+
+    stored = record_delivery(session, delivery_id, "workflow_run", started)
+    duplicate = record_delivery(session, delivery_id, "workflow_run", started)
+    ignored = record_delivery(session, uuid4(), "ping", translate("ping", "ping"))
+
+    assert (stored.status, stored.stored, stored.repository_id) == ("stored", [], repository.id)
+    assert duplicate.repository_id is None
+    assert ignored.repository_id is None

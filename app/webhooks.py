@@ -1,7 +1,7 @@
 """POST /webhooks/github: where GitHub delivers repository activity.
 
-The route stays thin: github_events.py knows GitHub's format, and
-deliveries.py the database. The order of the checks matters. Nothing is
+The route stays thin: github_events.py knows GitHub's format, deliveries.py
+the database, and live.py the open status pages. The order of the checks matters. Nothing is
 parsed, and nothing touches the database, until the signature over the raw
 body is verified (CLAUDE.md §10).
 """
@@ -10,6 +10,7 @@ import json
 import os
 import re
 from datetime import UTC, datetime
+from time import perf_counter
 from uuid import UUID
 
 from flask import Blueprint, Response, current_app, jsonify, request
@@ -18,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 # Used as database.<name>, looked up on each request, so tests can replace
 # get_session() with a session that's rolled back.
 import database
+import live
 from deliveries import record_delivery
 from github_events import PayloadError, translate_event, verify_signature
 
@@ -30,7 +32,8 @@ EVENT_NAME = re.compile(r"[a-z0-9_]{1,100}")
 
 @webhooks.post("/webhooks/github")
 def receive_github_webhook() -> tuple[Response, int]:
-    """Verify, deduplicate and store one delivery; always answer with JSON."""
+    """Verify, deduplicate, store and publish one delivery; always answer with JSON."""
+    started = perf_counter()
     secret = os.environ.get("GITHUB_WEBHOOK_SECRET", "").strip()
     if not secret:
         # Fail closed: without a secret, no delivery can be trusted.
@@ -71,6 +74,9 @@ def receive_github_webhook() -> tuple[Response, int]:
         with database.get_session() as session:
             result = record_delivery(session, delivery_id, event, translation)
             session.commit()
+            # Only after the commit: a page that reloads then shows the same
+            # data. It never raises; see live.publish_delivery().
+            live.publish_delivery(session, result)
     except database.DatabaseConfigError as error:
         # The message never contains DATABASE_URL, which holds the password.
         current_app.logger.error("Webhook delivery %s not stored: %s", delivery_id, error)
@@ -80,13 +86,16 @@ def receive_github_webhook() -> tuple[Response, int]:
         current_app.logger.exception("Webhook delivery %s not stored: database error.", delivery_id)
         return _error("database error", 500)
 
+    # The time covers verifying, storing and publishing; GitHub waits about
+    # 10 seconds for the answer.
     current_app.logger.info(
-        "Webhook delivery %s (%s %r): %s%s",
+        "Webhook delivery %s (%s %r): %s%s in %.0f ms",
         delivery_id,
         event,
         action,
         result.status,
         f" ({result.reason})" if result.reason else "",
+        (perf_counter() - started) * 1000,
     )
     if result.status == "duplicate":
         return jsonify(status="duplicate"), 200

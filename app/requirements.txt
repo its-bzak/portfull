@@ -1,13 +1,17 @@
 Flask==3.1.3
+# Live updates over Socket.IO. simple-websocket gives the threaded server
+# (gunicorn's gthread worker, or `python app/app.py`) WebSockets.
+Flask-SocketIO==5.7.2
+simple-websocket==1.1.0
 
 # Database (SQL Server through the Microsoft ODBC driver)
 SQLAlchemy==2.1.10
 pyodbc==5.5.0
 # Schema migrations (run from the repo root; see migrations/README)
 alembic==1.20.1
-# Loads .env for `flask run` and the tests
+# Loads .env for the app, the `flask` commands and the tests
 python-dotenv==1.2.4
-# Production server in the Docker image (Linux only; locally, use `flask run`)
+# Production server in the Docker image (Linux only; locally, use `python app/app.py`)
 gunicorn==27.0.1
 
 # Testing

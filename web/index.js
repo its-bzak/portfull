@@ -1,8 +1,9 @@
-// Entry point for the status page. api.js loads the data and render.js turns
-// it into DOM; this module decides what to show.
+// Entry point for the status page. api.js loads the data, live.js keeps it
+// up to date, and render.js turns it into DOM; this module decides what to show.
 import { fetchProject } from "./api.js";
 import { demoProject } from "./demo-data.js";
-import { renderConnectionStatus, renderLoadError, renderProject } from "./render.js";
+import { subscribeToProject } from "./live.js";
+import { prependActivityItem, renderConnectionStatus, renderHeader, renderLoadError, renderProject } from "./render.js";
 
 // Written for clients: no status codes, nothing technical.
 const LOAD_ERRORS = {
@@ -26,13 +27,14 @@ function readSlug(pathname) {
 function show(result) {
     switch (result.kind) {
         case "project":
-            // The connection tag stays empty: the data is loaded once, so
-            // "Live" would be untrue. The Socket.IO feature will set it.
+            // The connection tag stays empty until live updates connect:
+            // until then, "Live" would be untrue.
             renderProject(result.project);
             return;
         case "no-database":
             // The page runs without a database (no Docker, no accounts), so it
-            // shows the sample project, labelled as sample data.
+            // shows the sample project, labelled as sample data. Sample data
+            // never gets live updates.
             renderProject(demoProject);
             renderConnectionStatus("demo");
             return;
@@ -44,16 +46,68 @@ function show(result) {
     }
 }
 
+// Keeps an open page in step with the project. Each update adds the activity
+// the page doesn't show yet and redraws the header (checks, last updated); a
+// reconnect reloads everything, because updates sent meanwhile were missed.
+function startLiveUpdates(slug, project) {
+    let current = project;
+    let shownIds = new Set(project.activity.map((item) => item.id));
+
+    function applyUpdate(update) {
+        const newItems = (update.activity ?? []).filter((item) => !shownIds.has(item.id));
+        // Oldest first, so the newest ends up at the top of the feed.
+        newItems.sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
+        for (const item of newItems) {
+            prependActivityItem(item);
+            shownIds.add(item.id);
+        }
+
+        const newest = Math.max(Date.parse(current.updatedAt), ...newItems.map((item) => Date.parse(item.occurredAt)));
+        current = {
+            ...current,
+            activity: [...newItems.reverse(), ...current.activity],
+            repositories: update.repositories ?? current.repositories,
+            updatedAt: new Date(newest).toISOString(),
+        };
+        renderHeader(current);
+    }
+
+    subscribeToProject(slug, {
+        onUpdate(update) {
+            try {
+                applyUpdate(update);
+            } catch (error) {
+                // One bad update mustn't stop the ones after it.
+                console.error("Couldn't show a live update:", error);
+            }
+        },
+        onConnectionChange: renderConnectionStatus,
+        async onReconnected() {
+            const result = await fetchProject(slug);
+            if (result.kind !== "project") {
+                return; // keep what's shown; it's still the newest the page has
+            }
+            try {
+                renderProject(result.project);
+                current = result.project;
+                shownIds = new Set(current.activity.map((item) => item.id));
+            } catch (error) {
+                console.error("Couldn't show the reloaded project:", error);
+            }
+        },
+    });
+}
+
 const slug = readSlug(location.pathname);
 const result = slug === null ? { kind: "not-found" } : await fetchProject(slug);
 try {
     show(result);
+    if (result.kind === "project") {
+        startLiveUpdates(slug, result.project);
+    }
 } catch (error) {
     // Data render.js can't draw (an invalid time, say) must not leave a
     // half-drawn page that looks real.
     console.error("Couldn't show the project:", error);
     renderLoadError(LOAD_ERRORS.error.title, LOAD_ERRORS.error.message);
 }
-
-// Later: a Socket.IO handler (in its own module) calls prependActivityItem()
-// for each new event and renderConnectionStatus() as the connection changes.

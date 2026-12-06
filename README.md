@@ -83,7 +83,9 @@ GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfil
 2. From then on, GitHub sends a webhook for each new event.
 3. Flask verifies the webhook's signature, ignores duplicate deliveries, and stores the event in SQL Server.
 4. A client's status page (`/projects/<slug>`) loads the project's current state from `GET /api/projects/<slug>`: its progress, next steps, the result of each repository's automated checks, and the 50 newest events, already written in plain English.
-5. Socket.IO broadcasts each new event to every browser viewing that project.
+5. Each open status page joins its project's room over Socket.IO. Once a delivery is stored, its new event, and any change to a repository's checks, is pushed to every page in that room, with no reload. A page that loses its connection reconnects and reloads the project, so it misses nothing.
+
+   On the hosted demo, an event appears on an open page about 90 ms after its webhook is sent: the median of 30 test deliveries, of which about 34 ms is the server's work.
 6. Project progress and next steps are maintained separately, entered manually in the MVP.
 
 ### V1 architecture
@@ -137,7 +139,8 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 | ORM and migrations | SQLAlchemy + Alembic | Versioned, reviewable schema changes instead of hand-edited tables |
 | Duplicate events | Delivery IDs in their own table, plus a per-repository key on each event | A redelivered webhook is ignored, and an event seen by both the backfill and a webhook is stored once |
 | Timestamps | `DATETIMEOFFSET`, always UTC | GitHub sends some times with the author's local offset; converting on the way in keeps ordering and display unambiguous |
-| Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
+| Live updates | Socket.IO, one room per project. An update is sent only after the delivery is committed, and a page reloads the project when it reconnects | Webhook events reach open pages without polling. A page never shows an event that wasn't saved, and a dropped connection can't lose one |
+| Live connections in production | One gunicorn worker with 100 threads; each open page holds one | Flask-SocketIO keeps connections in a single process. Threads, not gevent, because the SQL Server driver blocks in C code. About 95 pages can be open at once, plenty for the demo |
 | Frontend serving | Flask serves the static files in `web/` | One origin for the page, the API and Socket.IO; no frontend build step |
 | Running without a database | The page shows labelled sample data, only when the API says no database is configured | Anyone can run the page with no Docker or accounts; every other failure shows an error, so a client never sees made-up progress as theirs |
 | Hosting | Azure Container Apps, one always-on replica, plus Azure SQL Database Basic | The same Docker image as locally, with the ODBC driver; HTTPS and WebSockets included; no cold start to miss a webhook; about $10 a month ([ADR 0001](docs/decisions/0001-host-on-azure-container-apps.md)) |
@@ -194,7 +197,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 - [x] Create database models and the first Alembic migration
 - [x] Build the webhook endpoint with signature verification and delivery deduplication
 - [ ] Backfill repository history through the GitHub REST API
-- [ ] Implement live activity feed with Socket.IO
+- [x] Implement live activity feed with Socket.IO
 - [x] Build client-facing project status page
 - [ ] Add plain-English progress and manually maintained next steps
 - [x] Write pytest tests for webhook handling
@@ -242,11 +245,13 @@ The activation command depends on your shell:
 
 If PowerShell says running scripts is disabled, allow local scripts for your account once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again.
 
-Start the app and open http://127.0.0.1:5000, which takes you to the Acme Bakery demo at `/projects/acme-bakery`. Without a database, the page shows sample data, tagged "Sample data". With the local database from [docs/setup.md](docs/setup.md), it shows the project's real progress and the activity stored from its connected repositories. Live updates, without reloading, come with Socket.IO.
+Start the app and open http://127.0.0.1:5000, which takes you to the Acme Bakery demo at `/projects/acme-bakery`. Without a database, the page shows sample data, tagged "Sample data". With the local database from [docs/setup.md](docs/setup.md), it shows the project's real progress and the activity stored from its connected repositories. New activity then appears without a reload.
 
 ```bash
-flask --app app/app.py run --debug
+python app/app.py
 ```
+
+`flask --app app/app.py run` works too, but its server has no WebSocket support, so live updates fall back to long-polling.
 
 Run the tests from the repository root:
 
@@ -258,7 +263,7 @@ The status page doesn't need SQL Server, Docker or a webhook tunnel. To work on 
 
 ### Configuration
 
-Portfull uses environment variables, which `flask run` and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. `DATABASE_URL` and `GITHUB_WEBHOOK_SECRET` are read so far; the others are for upcoming features.
+Portfull uses environment variables, which the app, the `flask` commands and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. `DATABASE_URL` and `GITHUB_WEBHOOK_SECRET` are read so far; the others are for upcoming features.
 
 | Variable | Purpose |
 |---|---|

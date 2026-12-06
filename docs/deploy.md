@@ -67,13 +67,31 @@ APP_SECRET_KEY='<64 hex characters>'
    az containerapp update -n portfull -g portfull-rg --image ghcr.io/its-bzak/portfull:<sha> --query properties.latestRevisionName -o tsv
    ```
 
-5. **Check it.** Open the demo, and list the revisions:
+5. **Check it.** Open the demo: once the page has connected for live updates, its header shows "Live". Then list the revisions:
 
    ```bash
    az containerapp revision list -n portfull -g portfull-rg --query "[].{name:name, active:properties.active, health:properties.healthState, image:properties.template.containers[0].image}" -o table
    ```
 
 **Rolling back** is the same `az containerapp update` with the previous tag. The revision list shows which image each revision ran.
+
+## Live connections
+
+Each open status page keeps a Socket.IO connection to the app: a WebSocket, through Container Apps' ingress, which needs no configuration for it.
+
+- **Capacity:**
+  - gunicorn runs one worker with 100 threads, and each open page holds a thread. So about 95 pages can be open at once.
+  - More would need an async worker, or several replicas with a Socket.IO message queue ([ADR 0001](decisions/0001-host-on-azure-container-apps.md)).
+  - Don't raise `--workers` or the replica count on their own: Flask-SocketIO keeps its connections in one process.
+- **What a deploy or restart does to open pages:**
+  - Once the new revision is ready, the old replica is told to stop.
+  - An open WebSocket never finishes on its own, so gunicorn waits out its `--graceful-timeout` of 10 seconds. That's shorter than Container Apps' 30-second grace period, so gunicorn exits on its own rather than being killed.
+  - Until then, open pages stay connected to the old replica, which no longer receives webhooks.
+  - Then they show "Reconnecting…", connect to the new revision, and reload the project. So an update sent during the switch shows up late, but it isn't lost.
+- **Speed:** measured on 2026-12-06 over 30 test deliveries sent from a developer's machine:
+  - the server handled a delivery in 34 ms (median; 95th percentile 49 ms);
+  - the event appeared on an open page 89 ms after its webhook was sent (95th percentile 107 ms);
+  - most of the difference is the network's round trip.
 
 ## Run migrations and CLI commands
 
@@ -109,7 +127,7 @@ Keep the quotes around `"@secret.txt"`: in PowerShell, a bare `@` starts splatti
 ## Logs
 
 - **Live:**
-  - The console log is gunicorn's start and the access log:
+  - The console log is gunicorn's start, the access log, and the app's own messages:
     ```bash
     az containerapp logs show -n portfull -g portfull-rg --follow
     ```
@@ -118,7 +136,10 @@ Keep the quotes around `"@secret.txt"`: in PowerShell, a bare `@` starts splatti
     az containerapp logs show -n portfull -g portfull-rg --type system --format json
     ```
 - **History:** the `portfull-logs` workspace keeps 30 days, in the tables `ContainerAppConsoleLogs_CL` and `ContainerAppSystemLogs_CL`. Query them from the workspace's **Logs** page in the portal. `az monitor log-analytics query` needs a CLI extension.
-- **Webhook outcomes aren't in the log yet:** nothing configures Python logging under gunicorn. GitHub's **Recent Deliveries** page, in each repository's webhook settings, shows every response.
+- **Webhook outcomes:**
+  - Each verified delivery logs a line with its outcome (`stored`, `duplicate` or `ignored`, with the reason) and the server's time, such as `Webhook delivery <id> (issues 'opened'): stored in 34 ms`.
+  - A bad signature or an unexpected payload logs a warning, and a database error logs a traceback.
+  - GitHub's **Recent Deliveries** page, in each repository's webhook settings, also shows every response.
 - **The daily cap:** at 0.1 GB a day, ingestion stops until the next day, rather than adding cost.
 
 ## Costs

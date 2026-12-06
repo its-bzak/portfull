@@ -31,8 +31,9 @@ def get_project(slug: str) -> tuple[Response, int]:
             page = load_status_page(session, slug)
     except database.DatabaseConfigError:
         # Expected on a machine without a database: the page then shows its
-        # sample data. The code tells this apart from a proxy's own 503 (App
-        # Service answers 503 while the app is down), which must not.
+        # sample data. The code tells this apart from a proxy's own 503 (a
+        # host's proxy can answer 503 while the app is down or starting),
+        # which must not.
         return _json({"error": "the database is not configured", "code": "database_not_configured"}, 503)
     except SQLAlchemyError:
         current_app.logger.exception("Couldn't load project %r: database error.", slug)

@@ -40,13 +40,23 @@ def test_page_assets_use_absolute_paths(client: FlaskClient) -> None:
     assert 'href="/styles.css"' in body
 
 
-def test_entry_script_is_served_as_javascript(client: FlaskClient) -> None:
+@pytest.mark.parametrize("path", ["/index.js", "/live.js", "/vendor/socket.io.esm.min.js"])
+def test_module_scripts_are_served_as_javascript(client: FlaskClient, path: str) -> None:
     # Browsers refuse to run ES modules served with a non-JavaScript MIME type.
     # On Windows the registry can map .js to text/plain, so guard against it.
-    response = client.get("/index.js")
+    response = client.get(path)
 
     assert response.status_code == 200
     assert response.mimetype == "text/javascript"
+
+
+def test_the_live_client_is_the_vendored_socket_io_build(client: FlaskClient) -> None:
+    # live.js imports it by this path; vendor/README.md says where it came from.
+    body = client.get("/vendor/socket.io.esm.min.js").get_data(as_text=True)
+
+    # By line: a Windows checkout can turn the file's LF line endings into CRLF.
+    assert body.splitlines()[:2] == ["/*!", " * Socket.IO v4.8.4"]
+    assert "sourceMappingURL" not in body  # the map isn't vendored
 
 
 def test_stylesheet_is_served_as_css(client: FlaskClient) -> None:

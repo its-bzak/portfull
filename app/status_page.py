@@ -5,8 +5,8 @@ so the page shows real data without changing how it draws it. Only what the
 client sees leaves the server: no GitHub IDs, repository names or source
 keys. There's no Flask here; api.py serves the result.
 
-The live feed (Socket.IO) will send new activity through serialize_activity(),
-so it can't drift from what the API returns.
+The live feed (live.py) sends updates built by load_live_update() from the
+same serializers, so they can't drift from what the API returns.
 """
 
 from collections.abc import Sequence
@@ -33,13 +33,19 @@ def to_json_time(value: datetime) -> str:
 def serialize_activity(event: ActivityEvent, repository_display_name: str) -> dict[str, Any]:
     """One feed item, as the page's activity list and the live feed show it."""
     return {
-        # The live feed will use the ID to avoid showing an event twice.
+        # The page uses the ID to avoid showing an event twice, for example
+        # one that arrives live just as the page reloads after a reconnect.
         "id": event.id,
         "kind": event.kind,
         "repository": repository_display_name,
         "title": event.title,
         "occurredAt": to_json_time(event.occurred_at),
     }
+
+
+def serialize_repository(repository: Repository) -> dict[str, Any]:
+    """One part of the project, with the state of its automated checks (null until CI reports)."""
+    return {"displayName": repository.display_name, "checks": repository.checks_state}
 
 
 def serialize_status_page(
@@ -65,9 +71,7 @@ def serialize_status_page(
         "summary": project.summary,
         "status": project.status,
         "updatedAt": to_json_time(max(candidates)),
-        "repositories": [
-            {"displayName": repository.display_name, "checks": repository.checks_state} for repository in repositories
-        ],
+        "repositories": [serialize_repository(repository) for repository in repositories],
         "milestones": [{"title": milestone.title, "state": milestone.state} for milestone in milestones],
         "latestNote": None
         if latest_note is None
@@ -87,9 +91,7 @@ def load_status_page(session: Session, slug: str) -> dict[str, Any] | None:
     if project is None:
         return None
 
-    repositories = session.scalars(
-        select(Repository).where(Repository.project_id == project.id).order_by(Repository.display_name, Repository.id)
-    ).all()
+    repositories = _load_repositories(session, project.id)
     milestones = session.scalars(
         select(Milestone).where(Milestone.project_id == project.id).order_by(Milestone.position, Milestone.id)
     ).all()
@@ -120,3 +122,32 @@ def load_status_page(session: Session, slug: str) -> dict[str, Any] | None:
         next_steps=next_steps,
         activity=[(event, display_name) for event, display_name in activity_rows],
     )
+
+
+def load_live_update(
+    session: Session, repository_id: int, stored: Sequence[ActivityEvent]
+) -> tuple[str, dict[str, Any]]:
+    """Return the project's slug, and what its open pages need after a delivery for this repository.
+
+    The update holds the new activity, if any, and all of the project's
+    repositories, because a delivery can change a repository's checks
+    without adding activity (a workflow run that has only started).
+    """
+    repository = session.get(Repository, repository_id)
+    if repository is None:
+        raise LookupError(f"No repository with ID {repository_id}.")
+    slug = session.scalar(select(Project.slug).where(Project.id == repository.project_id))
+    if slug is None:
+        raise LookupError(f"Repository {repository_id} has no project.")
+
+    return slug, {
+        "activity": [serialize_activity(event, repository.display_name) for event in stored],
+        "repositories": [serialize_repository(each) for each in _load_repositories(session, repository.project_id)],
+    }
+
+
+def _load_repositories(session: Session, project_id: int) -> Sequence[Repository]:
+    """The project's repositories, in the order the page lists them."""
+    return session.scalars(
+        select(Repository).where(Repository.project_id == project_id).order_by(Repository.display_name, Repository.id)
+    ).all()
