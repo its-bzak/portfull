@@ -13,11 +13,12 @@ portfull                            (repository root)
 │   ├── github_events.py            (webhook signatures, plain-English translation)
 │   ├── deliveries.py               (stores deliveries and their activity)
 │   ├── webhooks.py                 (POST /webhooks/github)
-│   ├── status_page.py              (a project's status page data)
+│   ├── status_page.py              (a project's status page data, and its live updates)
+│   ├── live.py                     (Socket.IO: a room per project, publishing stored deliveries)
 │   ├── api.py                      (GET /api/projects/<slug>)
 │   ├── repositories.py             (connecting a GitHub repository to a project)
 │   ├── seed.py                     (Acme Bakery demo project)
-│   └── app.py                      (serves web/ and /projects/<slug>; CLI commands)
+│   └── app.py                      (serves web/ and /projects/<slug>; CLI commands; `python app/app.py`)
 │
 ├── migrations                      (Alembic schema migrations)
 │   ├── versions                    (one file per migration)
@@ -33,11 +34,13 @@ portfull                            (repository root)
 │   ├── index.html                  (client status page)
 │   ├── index.js                    (entry module)
 │   ├── api.js                      (loads a project from the API)
+│   ├── live.js                     (live updates over Socket.IO, no DOM)
 │   ├── render.js                   (DOM rendering)
 │   ├── icons.js                    (vendored Octicons, MIT)
 │   ├── demo-data.js                (sample data, shown without a database)
 │   ├── styles.css
-│   └── favicon.svg
+│   ├── favicon.svg
+│   └── vendor                      (vendored socket.io-client, MIT; README.md says where from)
 │
 ├── .venv                           (python virtual environment, not committed)
 ├── .env.example

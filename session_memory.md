@@ -14,12 +14,14 @@ Current development context for Portfull. Verify against the codebase and Git st
   - The webhook endpoint (PR #6, `f8cf34b`). See "Webhook endpoint" below.
   - Then the user's follow-up `19d77bb`, "fix: updated .env.example", merged as `744ff92`. It removed the placeholder secrets and renamed the URL placeholder to `<MSSQL_SA_PASSWORD>`.
   - The status page API (PR #7, `1d066ed`), including the `.env.example` fix: every variable listed, with **empty** values, never placeholders.
+  - Hosting on Azure (PR #8, merged as `4352315`).
 - **Branches:**
-  - `main` at `1d066ed`. The local `main` was fast-forwarded to `origin/main`.
-  - `feature/azure-hosting`: the current feature, **not pushed yet**. `origin/main` is merged into it (`d4e77a8`).
-  - `feature/status-page-api` is merged and can be deleted, locally and on origin.
+  - `main` at `4352315`, the same as `origin/main`.
+  - `feature/live-feed`: the current feature, 7 commits on `main`, **not pushed yet**. See "Live activity feed" below.
+  - `feature/azure-hosting` and `feature/status-page-api` are merged and can be deleted, locally and on origin.
   - `gh` isn't installed, so PRs are opened from a prefilled compare link.
-- **Current feature: hosting on Azure, on `feature/azure-hosting`. Done and verified on 2026-12-06; the docs are committed, and the branch waits for the user to push it and open the PR.**
+- **Current feature: the live activity feed (Socket.IO), on `feature/live-feed`.** It's built, deployed and documented, and waits for the user to push the branch and open the PR.
+- **Hosting on Azure:**
   - **Live:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
   - **Azure Container Apps, not App Service:**
     - The free trial has App Service quota 0 for every tier, it can't request more, and it can't be upgraded until its first billing cycle ends.
@@ -27,7 +29,9 @@ Current development context for Portfull. Verify against the codebase and Git st
     - Details in `docs/decisions/0001-host-on-azure-container-apps.md`.
   - **Resources, all in `portfull-rg`, Central US:**
     - environment `portfull-env`: workload profiles, Consumption only;
-    - app `portfull`: image `ghcr.io/its-bzak/portfull:4f2e253`, 0.25 vCPU, 0.5 GiB, min = max = 1 replica;
+    - app `portfull`: image `ghcr.io/its-bzak/portfull:830cb8f`, revision `portfull--0000001`, 0.25 vCPU, 0.5 GiB, min = max = 1 replica;
+      - that image was built from `feature/live-feed` before its merge, as the plan's slice 5 required. If the PR changes code before it merges, deploy again from `main`;
+      - the rollback target is `4f2e253`, the hosting image;
     - Log Analytics `portfull-logs`: 30 days, a 0.1 GB daily cap;
     - the Azure SQL server and database `portfull` (Basic), migrated and seeded, with the `portfull_app` login.
   - **About $10 a month.** The budget alert is $30 a month, at the billing-account scope.
@@ -38,19 +42,73 @@ Current development context for Portfull. Verify against the codebase and Git st
     - copy `.env.azure` into a password manager.
 
     `.env` and `.env.azure` sync to OneDrive with the repo.
-  - **The SQL server's name is in committed `agent_plan.md` text** (slice 3 results and the URL format), but not in `docs/`. That's low risk with 32-character passwords. The user may want to redact it before pushing.
-- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: both end-to-end checks removed their test rows.
-- **Tests (2026-12-06, `feature/azure-hosting`):** 268 passed with SQL Server running. With `DATABASE_URL` blank, 214 pass and 54 are skipped.
+  - **The SQL server's name is in Git history:** the hosting feature's `agent_plan.md`, merged in PR #8. It isn't in `docs/` or the current `agent_plan.md`. That's low risk with 32-character passwords.
+  - **Azure SQL holds only the seeded Acme Bakery project:** no repositories, activity or deliveries. The latency check's throwaway project and every test delivery were deleted.
+- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: every end-to-end check removed its test rows.
+- **Tests (2026-12-06, `feature/live-feed`):** 297 passed with SQL Server running. With `DATABASE_URL` blank, 233 pass and 64 are skipped.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
 - **This machine:**
   - Docker Desktop 4.101.0 is installed per user, in `AppData\Local\Programs\DockerDesktop`.
   - AMD64 processor; ODBC Driver 17 and 18 for SQL Server.
   - A separate SQL Server Express instance (`MSSQL$SQLEXPRESS`) also runs here. It isn't on port 1433, so it doesn't conflict with the container.
-- **`app/requirements.txt`** pins Flask 3.1.3, SQLAlchemy 2.1.10, pyodbc 5.5.0, alembic 1.20.1, python-dotenv 1.2.4 and pytest 9.2.0. Python 3.11+ is required.
-- **`web/`** is the client status page, at `/projects/<slug>`. It loads the project from `GET /api/projects/<slug>` through `web/api.js`, and shows `demo-data.js` only when the API says no database is configured. `render.js` is DOM-only and exports `prependActivityItem()` and `renderConnectionStatus()` for the future Socket.IO handler.
+- **`app/requirements.txt`** pins:
+  - Flask 3.1.3, Flask-SocketIO 5.7.2 and simple-websocket 1.1.0;
+  - SQLAlchemy 2.1.10, pyodbc 5.5.0, alembic 1.20.1 and python-dotenv 1.2.4;
+  - gunicorn 27.0.1 and pytest 9.2.0.
+
+  Flask-SocketIO brings python-socketio 5.19.0 and python-engineio 4.15.2. Python 3.11+ is required.
+- **`web/`** is the client status page, at `/projects/<slug>`.
+  - It loads the project from `GET /api/projects/<slug>` through `web/api.js`, and shows `demo-data.js` only when the API says no database is configured.
+  - For a real project, `index.js` then subscribes through `web/live.js` and applies each `project-update`.
+  - `render.js` is DOM-only.
+- **The dev server is `python app/app.py`** (Socket.IO over WebSockets). `flask run` falls back to long-polling.
 - **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
-- **Not built yet:** the backfill and Socket.IO.
+- **Not built yet:** the backfill.
 - **The user's `.env`** has `DATABASE_URL` and `MSSQL_SA_PASSWORD` set, but no `GITHUB_WEBHOOK_SECRET`. Until it's set, the webhook endpoint answers 500 locally, by design. This was checked with lengths and booleans only.
+
+## Live activity feed (2026-12-06)
+
+- **Built, on `feature/live-feed`, one commit per slice:**
+  - `8511c35` the plan;
+  - `6cac727` the server: `app/live.py`, `load_live_update()`, publishing after the commit, INFO logging with timings, and `python app/app.py`;
+  - `0826735` the browser: the vendored socket.io-client 4.8.4, `web/live.js`, and the `index.js` wiring;
+  - `1f4e2f9` a fix that makes a test immune to CRLF;
+  - `830cb8f` gunicorn: `--threads 100 --graceful-timeout 10`;
+  - `f9071c9` the deployment and latency results;
+  - then the docs.
+- **User decisions:**
+  - the plan in `agent_plan.md`, approved 2026-12-06;
+  - **the Playground for the MVP:** a public repository where a recruiter opens an issue and watches it appear live. The GitHub App connect flow stays a V1 possibility, not decided;
+  - one commit per slice, no push until asked.
+- **Claude's call, found while verifying slice 4:** `--graceful-timeout 10`.
+  - With a page open, a stop waited gunicorn's whole default 30 s, because an open WebSocket never finishes. Meanwhile the old replica gets no webhooks.
+  - Now a stop takes 10 s and exits cleanly. 10 s is GitHub's webhook timeout, and it's under Container Apps' 30-second grace period.
+- **Measured on Azure** (30 signed `issues` deliveries, one second apart, sent from the dev machine to a throwaway project, with its page open in headless Chrome):
+  - server time per delivery p50 34 ms, p95 49 ms (Log Analytics);
+  - POST response p50 90 ms, p95 107 ms;
+  - **POST to the item in the DOM: p50 89 ms, p95 107 ms, max 110 ms;**
+  - network round trip p50 52 ms;
+  - the page was "Live" 520 ms after navigation;
+  - the WebSocket handshake through the ingress returned 101, so the origin check passes behind the proxy;
+  - not measured: GitHub's own delay before it sends a webhook. The Playground can measure it with real issues.
+- **Measured locally:**
+  - `python app/app.py`: a push appeared 35 ms after it was sent.
+  - The image under gunicorn: 23 ms, with delivery stored in 14–18 ms.
+  - Reconnect and resync work in both.
+- **The harnesses are in the session scratchpad, not the repo.** They may be gone in a later session; rewrite them from this description if needed:
+  - `live_check.mjs`: the end-to-end check over CDP;
+  - `latency.mjs`: the latency check, which reads the webhook secret from `.env.azure` through Node's `util.parseEnv`;
+  - `latency_project.py`: creates and deletes the throwaway project, with `TARGET=local` for a dry run;
+  - `server_timings.py`: Log Analytics through `az rest`;
+  - `scan_local_logs.py`.
+- **Discoveries:**
+  - The image digest changes on every build, even when every layer is cached, because BuildKit's provenance attestation records timestamps. Compare files or layers, not image IDs.
+  - PowerShell 5.1's `Get-Content` reads UTF-8 as ANSI ("Reconnectingâ€¦"); pass `-Encoding UTF8`.
+  - `C:/Windows/System32` isn't on this shell's PATH (`taskkill`), as with `curl.exe`.
+- **Known gaps, left for the Playground:**
+  - The live feed grows without limit on a page left open (trim to 50).
+  - Relative times don't refresh.
+  - There's no command to remove an unwanted event.
 
 ## Hosting options (presented 2026-12-06; the user chose A, all Azure)
 
@@ -93,7 +151,7 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
   - A stub server faked a host's 503 and broken responses.
 - **Known gaps:**
   - A database outage shows "Loading project…" for about 16 s (the ODBC login timeout) before the error. Still open after hosting.
-  - The footer's "updates automatically" is only true once Socket.IO exists.
+  - The footer's "updates automatically" was only true once Socket.IO existed. It is now, after the live feed.
 - **Lesson:** `load_dotenv()` with no path searches from the calling script's folder, not the working directory. A script outside the repo must pass `.env`'s path.
 
 ## Webhook endpoint (2026-12-06)
@@ -123,7 +181,7 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
   - Don't create `ActivityEvent(repository=...)` before `begin_nested()`. The backref queues it into the flush that runs *before* the savepoint, where a duplicate can't be recovered from. Use `repository_id=`.
   - `GET /webhooks/github` returns 404, not 405: the site-root static route answers every GET.
   - Werkzeug's test client refuses header values containing a newline.
-  - Delivery outcomes are logged at INFO, so they show only with `flask run --debug`.
+  - Delivery outcomes are logged at INFO, so at first they showed only with `flask run --debug`. The live feed set `app.logger` to INFO, so they now reach the production logs too.
   - GitHub's (octokit) example push payload has `repository.pushed_at` as Unix seconds. That confirms the int handling.
 - **Known limitations:**
   - With several workflows in one repository, the last result wins `checks_state`.
@@ -165,6 +223,11 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 
 ## Recent decisions
 
+- **2026-12-06: the Playground for the MVP.**
+  - It's a public repository where a recruiter opens an issue and watches it appear on a status page.
+  - The live feed was built so the Playground needs only configuration and a little UI ("Ready for the Playground" in `agent_plan.md`).
+  - A GitHub App connect flow is a V1 possibility, not decided.
+  - The user wants performance numbers for résumé bullets; the live feed's are above.
 - **2026-12-06: hosting on Azure Container Apps** (`docs/decisions/0001-host-on-azure-container-apps.md`, `docs/deploy.md`).
   - **Confirmed by the user:**
     - Central US;
@@ -197,10 +260,14 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 
 ## Next steps (agreed priority, 2026-12-06)
 
-1. **Hosting:** done. The user pushes `feature/azure-hosting` and opens the PR into `main`.
-2. **Socket.IO** live feed.
-   - Revisit gunicorn's thread count and `simple-websocket`.
-   - Deploy a new SHA-tagged image, as in `docs/deploy.md`.
+1. **Live feed:** done, and deployed as `830cb8f`. The user pushes `feature/live-feed` and opens the PR into `main`.
+2. **The Playground** (MVP):
+   - the `its-bzak/portfull-playground` repository, its webhook and its project;
+   - a "Try it live" link to a prefilled new-issue form;
+   - only the last 24 hours of activity, and the live feed trimmed to 50 items;
+   - GitHub's interaction limits;
+   - a command to remove an unwanted event;
+   - rerun the latency harness with real GitHub deliveries.
 3. **Demo repositories:**
    - Register webhooks on the demo repositories, pointing at `https://<app host>/webhooks/github`, with `APP_GITHUB_WEBHOOK_SECRET`.
    - Connect the repositories (with their GitHub IDs) through `dotenv -f .env.azure run -- flask ... connect-repo`, with a temporary firewall rule.

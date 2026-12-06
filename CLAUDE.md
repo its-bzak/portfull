@@ -11,7 +11,7 @@
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The schema, the webhook endpoint and the status page API are built, and the page shows real data from SQL Server. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The backfill and Socket.IO are not built yet.
+**Current status:** MVP (in development). The schema, the webhook endpoint, the status page API and the live activity feed (Socket.IO) are built: the page shows real data from SQL Server, and new activity appears without a reload. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The backfill is not built yet.
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -22,7 +22,7 @@
 
 - **Language:** Python 3 (backend), JavaScript (frontend)
 - **Frontend:** Plain HTML, CSS and JavaScript in `web/`, with the Socket.IO client for live updates. No frontend framework.
-- **Backend:** Flask, Flask-SocketIO; gunicorn (one worker) in the production image
+- **Backend:** Flask, Flask-SocketIO (threading mode, with simple-websocket); gunicorn (one worker, 100 threads) in the production image
 - **Database:** Microsoft SQL Server (local instance in Docker; Azure SQL Database for the hosted demo)
 - **ORM:** SQLAlchemy, with Alembic for migrations (SQL Server driver: pyodbc + Microsoft ODBC Driver for SQL Server)
 - **Package manager:** pip with a virtual environment (`.venv`)
@@ -60,13 +60,14 @@ Important architectural decisions:
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `connect-repo`
+│   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `connect-repo`; `python app/app.py` runs it with Socket.IO
 │   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), get_session(), check_connection()
 │   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
 │   ├── github_events.py  # Webhook signatures and event → plain-English translation (no Flask, no database)
 │   ├── deliveries.py     # record_delivery(): delivery dedup, activity storage, checks_state
 │   ├── webhooks.py       # Blueprint: POST /webhooks/github
-│   ├── status_page.py    # load_status_page(): a project's page data, shaped like web/demo-data.js
+│   ├── status_page.py    # load_status_page(): a project's page data, shaped like web/demo-data.js; load_live_update()
+│   ├── live.py           # Socket.IO: a room per project (project:<slug>); publish_delivery() after a stored delivery
 │   ├── api.py            # Blueprint: GET /api/projects/<slug> (404, 500, 503 with code database_not_configured)
 │   ├── repositories.py   # connect_repository() for `flask connect-repo`
 │   ├── seed.py           # Acme Bakery demo project (written progress only)
@@ -79,17 +80,19 @@ portfull/
 │   └── decisions/        # Architecture decision records (0001: hosting on Azure Container Apps)
 ├── web/                  # Frontend: static files served by Flask
 │   ├── index.html        # Client status page markup
-│   ├── index.js          # Entry module: reads the slug, picks real data, sample data or an error state
+│   ├── index.js          # Entry module: reads the slug, picks real data, sample data or an error state; applies live updates
 │   ├── api.js            # fetchProject(): GET /api/projects/<slug>, as project / no-database / not-found / error
+│   ├── live.js           # subscribeToProject(): Socket.IO only (no DOM); reports live / reconnecting / offline
 │   ├── render.js         # DOM rendering only (no data loading, no sockets)
 │   ├── icons.js          # A few Octicons as inline SVG path data (MIT, vendored)
 │   ├── demo-data.js      # Sample Acme Bakery data, shaped like the API; shown only without a database
 │   ├── styles.css        # Design tokens (GitHub Primer light) and component styles
-│   └── favicon.svg
+│   ├── favicon.svg
+│   └── vendor/           # socket.io-client 4.8.4's ES module build (MIT); README.md: source, integrity, how to update
 ├── migrations/           # Alembic: env.py (reads DATABASE_URL via database.py), versions/
 ├── alembic.ini           # Alembic config; no database URL in it
 ├── compose.yaml          # Local SQL Server 2022 + one-shot create-database step
-├── Dockerfile            # Production image: Python, ODBC Driver 18, gunicorn on port 8000, non-root
+├── Dockerfile            # Production image: Python, ODBC Driver 18, gunicorn (1 worker, 100 threads) on port 8000, non-root
 ├── .dockerignore         # Allow-list: only app/ (without tests) and web/; never .env
 ├── pytest.ini            # Test paths; puts app/ on sys.path; `database` marker
 ├── .env.example          # Required environment variables (no real values)
@@ -126,10 +129,9 @@ flask --app app/app.py seed-demo                  # add the Acme Bakery demo pro
 flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name "Website"
                                                   # connect a repo (--project defaults to acme-bakery)
 
-# Start development server
-flask --app app/app.py run --debug
-# (Once Flask-SocketIO is added, start the app with socketio.run(app) instead,
-#  so WebSocket connections work.)
+# Start development server (http://127.0.0.1:5000, debug, Socket.IO over WebSockets; loads .env)
+python app/app.py
+# `flask --app app/app.py run --debug` also works, but has no WebSockets: Socket.IO falls back to long-polling
 
 # Build
 # No build step for the frontend (static files). The Docker image is for deployment:
@@ -247,7 +249,13 @@ Security:
 - **Sample data only for the API's own "no database" answer:** the page shows `demo-data.js` only for a 503 with `code: "database_not_configured"`. A host's proxy can answer 503 itself while the app is down or starting, and every other failure must show the error state: a client must never see sample data as their project. Static paths in `index.html` stay absolute (`/index.js`), because the page is served at `/projects/<slug>`.
 - **Webhook signatures** must be computed over the raw body (`request.get_data()`), not re-serialized JSON, or verification fails.
 - **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
-- **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.
+- **Start the dev server with `python app/app.py`,** which calls `socketio.run(app)`. `flask run`'s server has no WebSocket support, so Socket.IO falls back to long-polling there. `python app/app.py` loads `.env` by path (`REPO_ROOT / ".env"`): `load_dotenv()` with no path searches from the calling script's folder, which is `app/`.
+- **Publish live updates only after the commit:** `live.publish_delivery()` runs after `session.commit()`. Published earlier, a page could show an event that a rollback then undid. Publishing must never fail the delivery, which is already stored: it logs and returns.
+- **Emit from HTTP routes with `socketio.emit(..., to=room)`,** not `flask_socketio.emit`, which needs a Socket.IO event context.
+- **Live update payloads come from the API's serializers** (`serialize_activity()`, `serialize_repository()` in `status_page.py`), so the update and `GET /api/projects/<slug>` can't drift. `test_live.py` compares them.
+- **Each open status page holds a gunicorn thread** (`--threads 100`, about 95 pages). An open WebSocket never finishes, so a stop or deploy waits out gunicorn's `--graceful-timeout`, set to 10 s. Keep it below Container Apps' 30-second grace period; `test_container.py` checks both settings.
+- **Threading mode is deliberate:** `SocketIO(async_mode="threading")`. pyodbc blocks in C, so gevent or eventlet couldn't make database calls cooperative.
+- **The vendored Socket.IO client** (`web/vendor/`) must stay on a major version that matches python-socketio (JS client 4.x for python-socketio 5.x). To update it, follow `web/vendor/README.md`.
 - **SQL Server driver:** pyodbc needs the Microsoft ODBC Driver for SQL Server installed on the machine; use `NVARCHAR` for text from GitHub (names, commit messages) so non-ASCII characters survive.
 - **pyodbc only loads with an ODBC driver manager:** on macOS and Linux it needs unixODBC. So importing the app must not load pyodbc, and the app must start and serve the status page without `DATABASE_URL`. Importing `database`, `models` and SQLAlchemy at module level is fine: only `database.get_engine()` loads pyodbc, on its first call. `test_seed.py` checks this in a fresh interpreter. Unit tests must never build a real `mssql+pyodbc` engine; otherwise the app and tests break for anyone without the driver.
 - **Use `database.get_session()` through the module** (`import database`, then `database.get_session()`), not `from database import ...`: tests patch it with the rolled-back session (the `app_session` fixture), and `test_database.py` reloads the module, which replaces `DatabaseConfigError` with a new class.

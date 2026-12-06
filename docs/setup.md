@@ -36,7 +36,7 @@ DATABASE_URL='mssql+pyodbc://sa:YourPasswordHere1@127.0.0.1:1433/portfull?driver
 
 Keep exactly one `'` at each end of each value. Save `.env` before step 2: SQL Server keeps the password it was first started with.
 
-`flask run` and the tests load `.env` automatically; Docker Compose reads it too.
+The app, the `flask` commands and the tests load `.env` automatically; Docker Compose reads it too.
 
 ## 2. Start SQL Server
 
@@ -82,7 +82,9 @@ pytest -m database
 
 This runs only the tests that need SQL Server. They connect with `DATABASE_URL`, check that the schema matches the models, and test the tables' constraints and webhook storage. Each test runs in a transaction that's rolled back, so your data is left as it was. A plain `pytest` runs them too whenever `DATABASE_URL` is set, and skips them when it isn't.
 
-Then start the app with `flask --app app/app.py run --debug` and open http://127.0.0.1:5000. The page now shows the demo project from the database: the same milestones and note as the sample data, without the "Sample data" tag, and no activity until a repository is connected. If it says "We couldn't load this project", the terminal running Flask logs why.
+Then start the app with `python app/app.py` and open http://127.0.0.1:5000. The page now shows the demo project from the database: the same milestones and note as the sample data, without the "Sample data" tag, and no activity until a repository is connected. The header shows "Live" once the page is connected for live updates. If it says "We couldn't load this project", the terminal running the app logs why.
+
+`python app/app.py` runs Flask's development server with Socket.IO, in debug mode, at http://127.0.0.1:5000. `flask --app app/app.py run` also works, but its server has no WebSocket support, so live updates fall back to long-polling.
 
 ## 6. Receive webhooks locally
 
@@ -102,7 +104,7 @@ Put it in `.env`:
 GITHUB_WEBHOOK_SECRET='the-generated-value'
 ```
 
-When you add the webhook on GitHub, enter the same value as its secret, and choose `application/json` as its content type. Restart `flask run` after changing `.env`: Flask reads the file only at startup. Without a secret, the endpoint refuses every delivery.
+When you add the webhook on GitHub, enter the same value as its secret, and choose `application/json` as its content type. Restart the app after changing `.env`: it reads the file only at startup. Without a secret, the endpoint refuses every delivery.
 
 ### Connect a repository
 
@@ -116,21 +118,21 @@ flask --app app/app.py connect-repo OWNER/NAME --github-id 123456789 --display-n
 
 ### Send a test delivery
 
-The payloads in `app/tests/payloads/` come from a placeholder repository, `octo-org/website`, with GitHub ID `9000000000101`. Connect it, then start the app. `--debug` logs each delivery's outcome.
+The payloads in `app/tests/payloads/` come from a placeholder repository, `octo-org/website`, with GitHub ID `9000000000101`. Connect it, then start the app, which logs each delivery's outcome and how long it took.
 
 ```bash
 flask --app app/app.py connect-repo octo-org/website --github-id 9000000000101 --display-name "Website (test)"
-flask --app app/app.py run --debug
+python app/app.py
 ```
 
-In a second terminal, activate the virtual environment, start `python` from the repository root, and paste this:
+Open http://127.0.0.1:5000 and keep it open: deliveries will appear there as they're stored. In a second terminal, activate the virtual environment, start `python` from the repository root, and paste this:
 
 ```python
 import hashlib, hmac, os, urllib.error, urllib.request, uuid
 from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()  # reads GITHUB_WEBHOOK_SECRET from .env, like flask run
+load_dotenv()  # reads GITHUB_WEBHOOK_SECRET from .env, like the app
 
 def send(event, payload_file, delivery_id=None):
     body = Path(payload_file).read_bytes()
@@ -167,7 +169,7 @@ It prints `200 {"activity":1,"status":"stored"}`. Then try these:
 
 The other payloads are `pull_request_opened.json` (event `pull_request`), `issues_opened.json` and `issues_closed.json` (event `issues`), and `workflow_run_completed.json` (event `workflow_run`).
 
-Reload http://127.0.0.1:5000 to see the stored activity on the Acme Bakery page, with "Website (test)" listed under Parts. For now the page loads once; Socket.IO will add new events without a reload.
+Each stored event appears on the open Acme Bakery page right away, highlighted, without a reload, and "Website (test)" is listed under Parts. A `workflow_run` updates the Parts row's checks. Duplicate and ignored deliveries change nothing. If the app stops, the header shows "Reconnecting…". When the app is back, the page reloads the project, so it also shows anything stored in the meantime.
 
 The endpoint's other answers:
 
@@ -217,6 +219,7 @@ Then open **Databases → portfull** in Object Explorer. If SSMS lists a local i
 | `alembic downgrade -1` | Undo the latest migration (its tables' data is lost) |
 | `alembic revision --autogenerate -m "add x to y"` | Draft a migration from changes to `app/models.py`. Read and edit it before committing; see `migrations/README` |
 | `alembic check` | Report whether the database matches `app/models.py` |
+| `python app/app.py` | Start the app with live updates at http://127.0.0.1:5000 |
 | `flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name NAME` | Connect a GitHub repository to a project, so its webhook deliveries are stored |
 
 ## Troubleshooting
@@ -253,13 +256,16 @@ ODBC Driver 18 isn't installed, or `DATABASE_URL` names a different driver. Inst
 The local container uses a self-signed certificate, so the local URL needs `TrustServerCertificate=yes`. Don't use that setting for a hosted database.
 
 **Every webhook delivery gets `401 {"error": "invalid signature"}`**
-The secret that signed the delivery isn't the one the server has. Check that `GITHUB_WEBHOOK_SECRET` in `.env` matches the webhook's secret on GitHub exactly, then restart `flask run`, which reads `.env` only at startup. The body must also arrive exactly as it was signed: a tool that reformats the JSON breaks the signature.
+The secret that signed the delivery isn't the one the server has. Check that `GITHUB_WEBHOOK_SECRET` in `.env` matches the webhook's secret on GitHub exactly, then restart the app, which reads `.env` only at startup. The body must also arrive exactly as it was signed: a tool that reformats the JSON breaks the signature.
 
 **Webhook deliveries get `500 {"error": "webhooks are not configured on this server"}`**
-`GITHUB_WEBHOOK_SECRET` is missing or blank in `.env`, or Flask was started before it was set. Set it as in step 6 and restart `flask run`.
+`GITHUB_WEBHOOK_SECRET` is missing or blank in `.env`, or the app was started before it was set. Set it as in step 6 and restart the app.
 
 **Webhook deliveries are `ignored` with `"reason": "repository not connected"`**
 Connect the repository with `connect-repo`, using its GitHub ID (step 6).
+
+**The browser's Network tab shows repeated `socket.io` requests with `transport=polling`, and no WebSocket**
+The app was started with `flask run`, whose server has no WebSocket support. Live updates still arrive, over long-polling. Start the app with `python app/app.py` to use a WebSocket, as production does.
 
 **GitHub shows `415` for its deliveries**
 The webhook's content type on GitHub is `application/x-www-form-urlencoded`. Edit the webhook and choose `application/json`.

@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** Live activity feed with Socket.IO, built so the Playground can sit on top of it
 **Branch:** `feature/live-feed`, created from `main` at `4352315` (after the hosting PR, #8)
-**Status:** Plan approved by the user on 2026-12-06. Slices 1–5 are done: `830cb8f` runs on Azure, and the measurements are under [Results](#results-2026-12-06). Slice 6, the docs, is next.
+**Status:** Plan approved by the user on 2026-12-06. All six slices are done: `830cb8f` runs on Azure, the measurements are under [Results](#results-2026-12-06), and the docs are updated. The branch waits for the user to push it and open the PR.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -168,8 +168,8 @@ How to read the numbers:
 - [x] Sample-data and error pages don't connect.
 - [x] No console errors in Chrome at 1280 and 390 px, and no secrets in the logs.
 - [x] Webhook-to-browser latency on Azure, p50 and p95 over 30 deliveries, is recorded.
-- [ ] `pytest` passes, both with and without the local database.
-- [ ] The docs from slice 6 are written.
+- [x] `pytest` passes, both with and without the local database: 297 passed with SQL Server; with `DATABASE_URL` blank, 233 passed and 64 were skipped.
+- [x] The docs from slice 6 are written.
 
 ## Out of scope
 

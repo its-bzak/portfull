@@ -9,9 +9,9 @@ SQLAlchemy==2.1.10
 pyodbc==5.5.0
 # Schema migrations (run from the repo root; see migrations/README)
 alembic==1.20.1
-# Loads .env for `flask run` and the tests
+# Loads .env for the app, the `flask` commands and the tests
 python-dotenv==1.2.4
-# Production server in the Docker image (Linux only; locally, use `flask run`)
+# Production server in the Docker image (Linux only; locally, use `python app/app.py`)
 gunicorn==27.0.1
 
 # Testing
