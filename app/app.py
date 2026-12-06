@@ -3,6 +3,13 @@ from pathlib import Path
 import click
 from flask import Flask, Response
 
+# Importing these loads SQLAlchemy but not pyodbc, which only
+# database.get_engine() loads, on first use. So the status page still starts
+# on machines without a database or the ODBC driver (see CLAUDE.md).
+import database
+from seed import seed_demo_project
+from webhooks import webhooks
+
 # The frontend is plain static files in web/ (no build step). Serving them from
 # the site root keeps the page, the future API and the future Socket.IO
 # connection on one origin, and keeps asset URLs identical to a plain static
@@ -10,6 +17,10 @@ from flask import Flask, Response
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 app = Flask(__name__, static_folder=WEB_DIR, static_url_path="")
+# GitHub caps webhook payloads at 25 MB, so a larger body isn't a delivery;
+# Flask refuses it with 413 before reading it into memory.
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+app.register_blueprint(webhooks)
 
 
 @app.get("/")
@@ -21,20 +32,14 @@ def status_page() -> Response:
 @app.cli.command("seed-demo")
 def seed_demo_command() -> None:
     """Add the Acme Bakery demo project to the database (safe to run again)."""
-    # Imported here, not at the top of the file: the status page must start
-    # on machines without a database or the ODBC driver (see CLAUDE.md).
-    from sqlalchemy.orm import Session
-
-    from database import DatabaseConfigError, get_engine
-    from seed import seed_demo_project
-
     try:
-        engine = get_engine()
-    except DatabaseConfigError as error:
+        session = database.get_session()
+    except database.DatabaseConfigError as error:
         raise click.ClickException(str(error)) from error
 
-    with Session(engine) as session, session.begin():
+    with session:
         added = seed_demo_project(session)
+        session.commit()
 
     if added:
         click.echo("Added the Acme Bakery demo project.")

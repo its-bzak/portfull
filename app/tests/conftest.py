@@ -75,3 +75,16 @@ def session(database_engine: Engine) -> Iterator[Session]:
         finally:
             db_session.close()
             transaction.rollback()
+
+
+@pytest.fixture
+def app_session(session: Session, monkeypatch: pytest.MonkeyPatch) -> Session:
+    """The rolled-back session, handed to app code that calls database.get_session().
+
+    The webhook route and the CLI commands commit and close their session. On
+    this one a commit only releases a savepoint, so the test still rolls
+    everything back. Objects loaded before the call are detached after it:
+    keep their IDs, or query again.
+    """
+    monkeypatch.setattr(database, "get_session", lambda: session)
+    return session

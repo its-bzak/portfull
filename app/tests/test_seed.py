@@ -1,5 +1,6 @@
 """Tests for the demo seed (seed.py) and the `flask seed-demo` command."""
 
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -26,17 +27,23 @@ def fresh_engine_cache() -> Iterator[None]:
     database.get_engine.cache_clear()
 
 
-def test_importing_the_app_loads_no_database_code() -> None:
-    # The status page must run on machines without the ODBC driver, so app.py
-    # may import database code only inside the commands that need it. A fresh
-    # interpreter, because this test process has imported them already.
+def test_the_app_starts_without_a_database_or_the_odbc_driver() -> None:
+    # pyodbc needs an ODBC driver manager (unixODBC on macOS and Linux), so
+    # importing the app must not load it, and the status page must work with
+    # no DATABASE_URL. Importing database code is fine: only get_engine()
+    # loads pyodbc. A fresh interpreter, because this test process may have
+    # loaded pyodbc already.
     check = (
         "import sys, app; "
-        "print(sorted({'database', 'models', 'seed', 'sqlalchemy', 'pyodbc'} & set(sys.modules)))"
+        "status = app.app.test_client().get('/').status_code; "
+        "print('pyodbc' in sys.modules, status)"
     )
-    result = subprocess.run([sys.executable, "-c", check], cwd=APP_DIR, capture_output=True, text=True, check=True)
+    environment = {name: value for name, value in os.environ.items() if name != "DATABASE_URL"}
+    result = subprocess.run(
+        [sys.executable, "-c", check], cwd=APP_DIR, env=environment, capture_output=True, text=True, check=True
+    )
 
-    assert result.stdout.strip() == "[]"
+    assert result.stdout.strip() == "False 200"
 
 
 @pytest.mark.usefixtures("fresh_engine_cache")
