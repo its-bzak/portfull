@@ -1,6 +1,6 @@
 # Local development setup
 
-The status page runs without any of this; see [Running locally](../README.md#running-locally) in the README. This guide sets up what database work needs: Microsoft SQL Server running locally in Docker, and the app connected to it.
+The status page runs without any of this; see [Running locally](../README.md#running-locally) in the README. This guide sets up what database work needs: Microsoft SQL Server running locally in Docker, the app connected to it, and its tables and demo data created.
 
 ## Prerequisites
 
@@ -56,13 +56,31 @@ docker compose ps -a
 
 `sqlserver` should be `Up (healthy)`, and `create-database` should be `Exited (0)`. Exited is expected: it's a one-off step.
 
-## 3. Check the app can connect
+## 3. Create the tables
+
+From the repository root:
+
+```bash
+alembic upgrade head
+```
+
+Alembic applies every migration in `migrations/versions/` that the database hasn't had yet, so it's safe to run whenever you pull new changes. It reads `DATABASE_URL` from `.env` like the app does. `alembic current` shows which migration the database is at.
+
+## 4. Add the demo project
+
+```bash
+flask --app app/app.py seed-demo
+```
+
+This adds the Acme Bakery demo project: its milestones, latest progress note and next steps. It doesn't add repositories or activity, which come from real GitHub repositories. Running it again changes nothing.
+
+## 5. Check everything works
 
 ```bash
 pytest -m database
 ```
 
-This runs only the database integration test, which connects with `DATABASE_URL` and runs `SELECT 1`. A plain `pytest` runs it too whenever `DATABASE_URL` is set, and skips it when it isn't.
+This runs only the tests that need SQL Server. They connect with `DATABASE_URL`, check that the schema matches the models, and test the tables' constraints. Each test runs in a transaction that's rolled back, so your data is left as it was. A plain `pytest` runs them too whenever `DATABASE_URL` is set, and skips them when it isn't.
 
 ## Optional: browse the database
 
@@ -87,6 +105,10 @@ Then open **Databases → portfull** in Object Explorer. If SSMS lists a local i
 | `docker compose down` | Stop it; the data is kept in a Docker volume |
 | `docker compose down -v` | Stop it and **delete all data**, including the `sa` password |
 | `docker compose logs sqlserver` | Show SQL Server's log |
+| `alembic upgrade head` | Apply new migrations |
+| `alembic downgrade -1` | Undo the latest migration (its tables' data is lost) |
+| `alembic revision --autogenerate -m "add x to y"` | Draft a migration from changes to `app/models.py`. Read and edit it before committing; see `migrations/README` |
+| `alembic check` | Report whether the database matches `app/models.py` |
 
 ## Troubleshooting
 
@@ -102,10 +124,13 @@ The password it sent doesn't match the one SQL Server was started with; `docker 
 **`unexpected character "+" in variable name`, or python-dotenv says it `could not parse statement`**
 A value in `.env` has extra quotes, for example `DATABASE_URL=''mssql+pyodbc://…''`. Keep exactly one `'` at each end. Compose's message repeats the whole line, password included, so don't paste it into an issue or a chat.
 
+**Tests fail with `The database schema is out of date`, or a command fails with `Invalid object name 'projects'`**
+The database is missing migrations: run `alembic upgrade head`. After `docker compose down -v` the database starts empty, so run it again then.
+
 **`sqlserver` exits soon after starting**
 Run `docker compose logs sqlserver`. The most common cause is a password that doesn't meet SQL Server's complexity rules.
 
-**The test fails with `TCP Provider: The wait operation timed out` or `actively refused`**
+**Tests or commands fail with `TCP Provider: The wait operation timed out` or `actively refused`**
 - Check that `DATABASE_URL` uses `127.0.0.1`, not `localhost`. On Windows, `localhost` resolves to IPv6 first, and Compose publishes the port on IPv4 `127.0.0.1` only. It's bound to localhost so the `sa` login isn't reachable from your network.
 - Check that SQL Server is running and healthy: `docker compose ps -a`.
 

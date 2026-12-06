@@ -60,10 +60,12 @@ Important architectural decisions:
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point; serves web/ at the site root
+│   ├── app.py            # Flask entry point; serves web/ at the site root; `flask seed-demo`
 │   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), check_connection()
+│   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
+│   ├── seed.py           # Acme Bakery demo project (written progress only)
 │   ├── requirements.txt  # Python dependencies (runtime and test)
-│   └── tests/            # pytest tests; conftest.py loads .env
+│   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
 ├── docs/
 │   └── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
 ├── web/                  # Frontend: static files served by Flask
@@ -74,6 +76,8 @@ portfull/
 │   ├── demo-data.js      # Sample Acme Bakery data, shaped like the planned API
 │   ├── styles.css        # Design tokens (GitHub Primer light) and component styles
 │   └── favicon.svg
+├── migrations/           # Alembic: env.py (reads DATABASE_URL via database.py), versions/
+├── alembic.ini           # Alembic config; no database URL in it
 ├── compose.yaml          # Local SQL Server 2022 + one-shot create-database step
 ├── pytest.ini            # Test paths; puts app/ on sys.path; `database` marker
 ├── .env.example          # Required environment variables (no real values)
@@ -84,7 +88,7 @@ portfull/
 └── session_memory.md     # Current development context between sessions
 ```
 
-Planned, not yet created: `docs/architecture.md`, `docs/decisions/` (ADRs), Alembic `migrations/`.
+Planned, not yet created: `docs/architecture.md`, `docs/decisions/` (ADRs).
 
 Important files:
 - `app/app.py` - Flask application entry point
@@ -101,6 +105,12 @@ pip install -r app/requirements.txt
 
 # Start the local SQL Server (needs .env; see docs/setup.md)
 docker compose up -d          # stop with: docker compose down (keeps data)
+
+# Database schema and demo data (from the repo root)
+alembic upgrade head                              # apply migrations
+alembic revision --autogenerate -m "add x to y"   # draft a migration; always review it
+alembic check                                     # models and database match?
+flask --app app/app.py seed-demo                  # add the Acme Bakery demo project
 
 # Start development server
 flask --app app/app.py run --debug
@@ -198,7 +208,7 @@ Commit messages use a type prefix: `feat:`, `fix:`, `docs:`, `chore:`, `test:`, 
 
 **Always:**
 - Verify webhook signatures against the raw request body using a constant-time comparison (`hmac.compare_digest`).
-- Deduplicate webhook deliveries by the `X-GitHub-Delivery` ID (unique constraint in the database).
+- Deduplicate webhook deliveries by the `X-GitHub-Delivery` ID (primary key of `webhook_deliveries`).
 - Add any new environment variable to `.env.example` and the README configuration table.
 - Update the README (and the relevant ADR) when scope, architecture or setup changes.
 
@@ -216,7 +226,11 @@ Security:
 - **GitHub expects a fast webhook response** (within about 10 seconds) and does not automatically redeliver failed deliveries. Respond quickly, and rely on the V1 reconciliation job to recover missed events.
 - **Flask-SocketIO** needs the app started through `socketio.run(app)` (or a compatible server) for WebSockets to work; plain `flask run` may fall back to long-polling.
 - **SQL Server driver:** pyodbc needs the Microsoft ODBC Driver for SQL Server installed on the machine; use `NVARCHAR` for text from GitHub (names, commit messages) so non-ASCII characters survive.
-- **pyodbc only loads with an ODBC driver manager:** on macOS and Linux it needs unixODBC. So `app.py` must not import `database.py` until a feature needs it, and unit tests must never build a real `mssql+pyodbc` engine; otherwise the app and tests break for anyone without the driver.
+- **pyodbc only loads with an ODBC driver manager:** on macOS and Linux it needs unixODBC. So `app.py` must not import `database.py`, `models.py` or `seed.py` at module level (CLI commands import them inside the function; `test_seed.py` checks), and unit tests must never build a real `mssql+pyodbc` engine; otherwise the app and tests break for anyone without the driver.
+- **Timestamps must be timezone-aware:** `models.UtcDateTime` rejects naive datetimes and stores UTC in `DATETIMEOFFSET`. Use `datetime.now(UTC)`, never `datetime.utcnow()`.
+- **Use `Unicode()` for long text, not `UnicodeText`:** without a live connection SQLAlchemy compiles `UnicodeText` to the deprecated `NTEXT`; `Unicode()` with no length is `NVARCHAR(max)`.
+- **Adding a value to a coded column** (`models.coded`) needs a hand-written migration that drops and re-creates its `CHECK` constraint: autogenerate doesn't detect it. `test_migrations.py` fails until that migration exists.
+- **Database tests use the local dev database,** inside a transaction that's rolled back (the `session` fixture). They fail, rather than skip, when the schema is behind: run `alembic upgrade head`.
 - **Use `127.0.0.1` in `DATABASE_URL`, not `localhost`:** on Windows `localhost` resolves to IPv6 `::1` first, and the container is published on IPv4 only, so connections time out.
 - **The SA password is set once:** SQL Server applies `MSSQL_SA_PASSWORD` only when its volume is created. After a change, the health check fails ("Password did not match"); reset with `docker compose down -v` (deletes data).
 - **`docker compose up -d --wait` exits with 1** because the one-shot `create-database` service exits. Use `docker compose up -d`, then `docker compose ps -a`.

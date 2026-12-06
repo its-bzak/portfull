@@ -131,6 +131,8 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 | Database | SQL Server | It's the production database, so there's no migration later and the schema is designed for it from the start |
 | Local database | SQL Server 2022 in Docker Compose | One command starts the same engine as production and creates the database; the port is bound to localhost only |
 | ORM and migrations | SQLAlchemy + Alembic | Versioned, reviewable schema changes instead of hand-edited tables |
+| Duplicate events | Delivery IDs in their own table, plus a per-repository key on each event | A redelivered webhook is ignored, and an event seen by both the backfill and a webhook is stored once |
+| Timestamps | `DATETIMEOFFSET`, always UTC | GitHub sends some times with the author's local offset; converting on the way in keeps ordering and display unambiguous |
 | Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
 | Frontend serving | Flask serves the static files in `web/` | One origin for the page, the API and Socket.IO; no frontend build step |
 | Authentication | Public demo without login | Interviewers and visitors can explore immediately |
@@ -149,7 +151,7 @@ SQL Server is the database Portfull will run on, so starting anywhere else means
 A live dashboard is the product, and polling would only approximate it while burning through GitHub API rate limits. Webhooks bring their own concerns, and the MVP handles the essential ones:
 
 - **Authenticity:** every delivery's `X-Hub-Signature-256` header is checked against the shared webhook secret before anything is stored.
-- **Duplicates:** the `X-GitHub-Delivery` ID is stored with a unique constraint, so a redelivered event is ignored.
+- **Duplicates:** the `X-GitHub-Delivery` ID is the primary key of a `webhook_deliveries` table, so a redelivered event is ignored. It's a separate table because backfilled events have no delivery ID, and SQL Server allows only one NULL in a unique column.
 - **History:** webhooks only report new events, so connecting a repository triggers a one-time REST API backfill.
 - **Local development:** a tunnel forwards GitHub's deliveries to the local Flask server.
 
@@ -172,8 +174,9 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 - [x] Write initial project specification and architecture decision record
 - [x] Set up Flask application skeleton
 - [ ] Deploy a working hello-world application
-- [ ] Run SQL Server locally in Docker and provision a hosted instance
-- [ ] Create database models and the first Alembic migration
+- [x] Run SQL Server locally in Docker
+- [ ] Provision a hosted SQL Server instance
+- [x] Create database models and the first Alembic migration
 - [ ] Build the webhook endpoint with signature verification and delivery deduplication
 - [ ] Backfill repository history through the GitHub REST API
 - [ ] Implement live activity feed with Socket.IO
