@@ -357,6 +357,209 @@ def test_other_issue_actions_are_ignored(load_payload: LoadPayload, action: str)
     assert translate_event("issues", payload, RECEIVED_AT).ignored_reason == f"unsupported action: issues {action}"
 
 
+@pytest.mark.parametrize("payload_name", ["issues_opened", "issues_closed"])
+@pytest.mark.parametrize("label", ["client-updates", "Client-Updates"])
+def test_the_client_updates_issue_is_not_activity(load_payload: LoadPayload, payload_name: str, label: str) -> None:
+    payload = load_payload(payload_name)
+    payload["issue"]["labels"] = [{"name": "documentation"}, {"name": label}]
+
+    assert translate_event("issues", payload, RECEIVED_AT).ignored_reason == "issue labelled client-updates"
+
+
+@pytest.mark.parametrize("labels", [DELETE, None, "client-updates", ["client-updates"], [{"name": None}]])
+def test_issues_without_a_list_of_label_objects_still_count(load_payload: LoadPayload, labels: object) -> None:
+    # Only a label object named client-updates keeps an issue out of the feed;
+    # anything else in the field must not turn an ordinary issue into a 400.
+    payload = set_path(load_payload("issues_opened"), "issue.labels", labels)
+
+    activity = translate_event("issues", payload, RECEIVED_AT).activity
+
+    assert activity is not None
+    assert activity.kind == "item_added"
+
+
+# -------------------------------------------------------------- issue comments
+
+
+COMMENT_ID = 9_000_000_000_501  # the comment in the issue_comment payloads
+
+
+def test_update_comment_is_a_note_from_the_developer(load_payload: LoadPayload) -> None:
+    translation = translate_event("issue_comment", load_payload("issue_comment_created"), RECEIVED_AT)
+
+    assert translation.ignored is False
+    assert translation.repository_github_id == REPOSITORY_ID
+    assert translation.activity is None  # messages are kept apart from activity
+    assert translation.note is not None
+    assert translation.note.comment_id == COMMENT_ID
+    # GitHub's \r\n line breaks become \n, and the /update line goes.
+    assert translation.note.body == (
+        "The online ordering form is ready for review.\n"
+        "Next we connect card payments, so customers can pay when they order."
+    )
+    assert translation.note.author == "octocat"
+    assert translation.note.created_at == datetime(2026, 12, 5, 14, 30, tzinfo=UTC)
+
+
+def test_edited_update_comment_rewrites_the_note_and_keeps_its_time(load_payload: LoadPayload) -> None:
+    note = translate_event("issue_comment", load_payload("issue_comment_edited"), RECEIVED_AT).note
+
+    assert note is not None
+    assert note.comment_id == COMMENT_ID
+    assert note.body.endswith("so customers can pay online.")
+    assert note.created_at == datetime(2026, 12, 5, 14, 30, tzinfo=UTC)  # comment.created_at, not updated_at
+
+
+def test_deleted_comment_removes_its_note(load_payload: LoadPayload) -> None:
+    translation = translate_event("issue_comment", load_payload("issue_comment_deleted"), RECEIVED_AT)
+
+    assert translation.ignored is False
+    assert translation.repository_github_id == REPOSITORY_ID
+    assert translation.note is None
+    assert translation.removed_note_comment_id == COMMENT_ID
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("issue.labels", []),
+        ("comment.author_association", "NONE"),
+        ("comment.body", "Thanks, looks good!"),
+    ],
+    ids=["unlabelled issue", "author without write access", "not an /update"],
+)
+def test_a_deleted_comment_is_removed_whatever_it_was(load_payload: LoadPayload, path: str, value: object) -> None:
+    # Checking would only let a message that's gone stay on the page.
+    payload = set_path(load_payload("issue_comment_deleted"), path, value)
+
+    assert translate_event("issue_comment", payload, RECEIVED_AT).removed_note_comment_id == COMMENT_ID
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("/update Card payments work now.", "Card payments work now."),
+        ("/UPDATE Card payments work now.", "Card payments work now."),
+        ("  \n/Update\n\nCard payments work now.\n\n", "Card payments work now."),
+        ("/update\tLine one.\r\nLine two.", "Line one.\nLine two."),
+        ("/update Use <b>/update</b> & \"quotes\"", 'Use <b>/update</b> & "quotes"'),
+    ],
+    ids=["same line", "upper case", "own line", "tab and line breaks", "markup kept as text"],
+)
+def test_update_text_is_the_rest_of_the_comment(load_payload: LoadPayload, body: str, expected: str) -> None:
+    payload = set_path(load_payload("issue_comment_created"), "comment.body", body)
+
+    note = translate_event("issue_comment", payload, RECEIVED_AT).note
+
+    assert note is not None
+    assert note.body == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["Thanks, looks good!", "/updates are great", "/update: payments", "Note: /update payments", "/update", "/update  \r\n "],
+    ids=["no command", "/updates", "/update:", "command not first", "nothing after it", "only whitespace after it"],
+)
+def test_comments_that_are_not_an_update_are_ignored(load_payload: LoadPayload, body: str) -> None:
+    payload = set_path(load_payload("issue_comment_created"), "comment.body", body)
+
+    assert translate_event("issue_comment", payload, RECEIVED_AT).ignored_reason == "comment is not an /update"
+
+
+@pytest.mark.parametrize("body", ["Thanks, looks good!", "/update"], ids=["no command", "nothing after it"])
+def test_editing_update_out_of_a_comment_removes_its_note(load_payload: LoadPayload, body: str) -> None:
+    payload = set_path(load_payload("issue_comment_edited"), "comment.body", body)
+
+    translation = translate_event("issue_comment", payload, RECEIVED_AT)
+
+    assert translation.note is None
+    assert translation.removed_note_comment_id == COMMENT_ID
+
+
+def test_editing_a_comment_into_an_update_writes_a_note(load_payload: LoadPayload) -> None:
+    # The note is upserted by comment ID, so it doesn't matter that "created" was ignored.
+    payload = load_payload("issue_comment_edited")
+    payload["changes"]["body"]["from"] = "Card payments work now."
+
+    note = translate_event("issue_comment", payload, RECEIVED_AT).note
+
+    assert note is not None
+    assert note.comment_id == COMMENT_ID
+
+
+@pytest.mark.parametrize("association", ["OWNER", "MEMBER", "COLLABORATOR"])
+@pytest.mark.parametrize("payload_name", ["issue_comment_created", "issue_comment_edited"])
+def test_authors_who_can_write_to_the_repository_post_updates(
+    load_payload: LoadPayload, payload_name: str, association: str
+) -> None:
+    payload = set_path(load_payload(payload_name), "comment.author_association", association)
+
+    assert translate_event("issue_comment", payload, RECEIVED_AT).note is not None
+
+
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", "NONE"])
+@pytest.mark.parametrize("payload_name", ["issue_comment_created", "issue_comment_edited"])
+def test_comments_by_anyone_else_change_nothing(load_payload: LoadPayload, payload_name: str, association: str) -> None:
+    # Anyone can comment on a public repository, including on the updates issue.
+    payload = set_path(load_payload(payload_name), "comment.author_association", association)
+
+    translation = translate_event("issue_comment", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == f"comment by an author who can't write to the repository ({association})"
+    assert translation.removed_note_comment_id is None
+
+
+def test_the_sender_of_an_edit_does_not_decide(load_payload: LoadPayload) -> None:
+    # A maintainer editing a stranger's comment doesn't make it the developer's message.
+    payload = set_path(load_payload("issue_comment_edited"), "comment.author_association", "NONE")
+    payload["sender"] = {"login": "octo-maintainer", "id": 9_000_000_000_003, "type": "User"}
+
+    assert translate_event("issue_comment", payload, RECEIVED_AT).ignored is True
+
+
+@pytest.mark.parametrize("labels", [[], [{"name": "documentation"}], DELETE], ids=["none", "another", "missing"])
+@pytest.mark.parametrize("payload_name", ["issue_comment_created", "issue_comment_edited"])
+def test_comments_on_other_issues_are_ignored(load_payload: LoadPayload, payload_name: str, labels: object) -> None:
+    payload = set_path(load_payload(payload_name), "issue.labels", labels)
+
+    translation = translate_event("issue_comment", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == "comment on an issue not labelled client-updates"
+    assert translation.removed_note_comment_id is None
+
+
+def test_the_label_matches_in_any_case(load_payload: LoadPayload) -> None:
+    payload = set_path(load_payload("issue_comment_created"), "issue.labels", [{"name": "Client-Updates"}])
+
+    assert translate_event("issue_comment", payload, RECEIVED_AT).note is not None
+
+
+def test_comments_on_pull_requests_are_ignored(load_payload: LoadPayload) -> None:
+    payload = load_payload("issue_comment_created")
+    payload["issue"]["pull_request"] = {"url": "https://api.github.com/repos/octo-org/website/pulls/3"}
+
+    assert translate_event("issue_comment", payload, RECEIVED_AT).ignored_reason == "comment on a pull request"
+
+
+def test_long_logins_are_cut_to_fit_the_author_column(load_payload: LoadPayload) -> None:
+    payload = set_path(load_payload("issue_comment_created"), "comment.user.login", "x" * 150)
+
+    note = translate_event("issue_comment", payload, RECEIVED_AT).note
+
+    assert note is not None
+    assert note.author == "x" * models.ProgressNote.__table__.c.author.type.length
+
+
+@pytest.mark.parametrize("action", ["pinned", "unpinned", "something_new"])
+def test_other_comment_actions_are_ignored(load_payload: LoadPayload, action: str) -> None:
+    payload = load_payload("issue_comment_created")
+    payload["action"] = action
+
+    translation = translate_event("issue_comment", payload, RECEIVED_AT)
+
+    assert translation.ignored_reason == f"unsupported action: issue_comment {action}"
+
+
 # -------------------------------------------------------------------- CI runs
 
 
@@ -531,6 +734,13 @@ def test_titles_keep_untrusted_text_as_it_is(load_payload: LoadPayload) -> None:
         ("issues", "issues_opened", "issue.created_at", "2026-12-04T09:15:00", "issue.created_at has no time zone"),
         ("workflow_run", "workflow_run_completed", "workflow_run.run_attempt", DELETE, "missing workflow_run.run_attempt"),
         ("workflow_run", "workflow_run_completed", "repository.default_branch", DELETE, "missing repository.default_branch"),
+        ("issue_comment", "issue_comment_created", "comment.id", "9000000000501", "comment.id is not of type int"),
+        ("issue_comment", "issue_comment_deleted", "comment", DELETE, "missing comment.id"),
+        ("issue_comment", "issue_comment_created", "comment.body", None, "comment.body is not of type str"),
+        ("issue_comment", "issue_comment_created", "comment.author_association", DELETE, "missing comment.author"),
+        ("issue_comment", "issue_comment_created", "comment.user", DELETE, "missing comment.user.login"),
+        ("issue_comment", "issue_comment_edited", "comment.created_at", "yesterday", "comment.created_at is not an ISO"),
+        ("issue_comment", "issue_comment_created", "issue", DELETE, "missing issue"),
     ],
 )
 def test_malformed_payloads_raise_payload_error(
