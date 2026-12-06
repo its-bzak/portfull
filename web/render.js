@@ -63,6 +63,9 @@ const DAY = 24 * HOUR;
 
 export function renderProject(project) {
     renderHeader(project);
+    renderPlayground(project.playground ?? null);
+    // A playground has no stages; "No stages shared yet" would look broken.
+    getElement("progress-block").hidden = Boolean(project.playground);
     renderMilestones(project.milestones ?? []);
     renderLatestNote(project.latestNote ?? null);
     renderNextSteps(project.nextSteps ?? []);
@@ -156,6 +159,34 @@ export function prependActivityItem(item) {
     element.classList.add("is-new");
     getDayList(feed, parseTimestamp(item.occurredAt), { atStart: true }).prepend(element);
     updateActivityEmptyState(feed);
+}
+
+// For a page left open: keeps the first `limit` items, as listed, and drops
+// day groups left empty, so the feed stays as long as a fresh load's.
+export function trimActivity(limit) {
+    const feed = getElement("activity-feed");
+    for (const item of [...feed.querySelectorAll(".activity-item")].slice(limit)) {
+        item.remove();
+    }
+    for (const day of feed.querySelectorAll(".activity-day")) {
+        if (!day.querySelector(".activity-item")) {
+            day.remove();
+        }
+    }
+    updateActivityEmptyState(feed);
+}
+
+// A playground's "Try it live" callout (docs/playground.md). Its text is fixed
+// in index.html; only the link comes from the API, and only one to GitHub.
+export function renderPlayground(playground) {
+    const callout = getElement("try-it");
+    const url = playground?.newIssueUrl;
+    callout.hidden = !isGitHubUrl(url);
+    if (callout.hidden) {
+        return;
+    }
+    getElement("try-it-link").href = url;
+    getElement("try-it-icon").replaceChildren(buildIcon("issue-opened"));
 }
 
 // For a page with no project to show: says why in the header and hides the
@@ -370,4 +401,16 @@ function buildCheckbox(checked) {
 
 function buildVisuallyHidden(text) {
     return buildElement("span", { className: "visually-hidden", text });
+}
+
+function isGitHubUrl(value) {
+    if (typeof value !== "string") {
+        return false;
+    }
+    try {
+        const url = new URL(value);
+        return url.protocol === "https:" && url.hostname === "github.com";
+    } catch {
+        return false; // not a URL at all
+    }
 }

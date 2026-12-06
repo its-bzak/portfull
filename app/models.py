@@ -15,6 +15,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     DateTime,
     Dialect,
     Enum,
@@ -25,6 +26,7 @@ from sqlalchemy import (
     Unicode,
     UniqueConstraint,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -125,6 +127,11 @@ class Project(Base):
     summary: Mapped[str | None] = mapped_column(Unicode(500))
     # Set manually by the developer, not worked out from activity.
     status: Mapped[str] = mapped_column(coded("status", PROJECT_STATUSES))
+    # A public demo where anyone can add activity by opening an issue
+    # (docs/playground.md). Its page shows only recent activity and links to
+    # its repository. The server default keeps inserts that don't name the
+    # column working, such as those from code deployed before it existed.
+    is_playground: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), server_default=func.sysutcdatetime())
 
     # passive_deletes: the database's ON DELETE CASCADE removes the children,

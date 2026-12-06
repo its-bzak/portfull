@@ -4,7 +4,7 @@ The hosted demo runs the Docker image from this repository on **Azure Container 
 
 **Demo:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
 
-Local development needs none of this; see [setup.md](setup.md).
+Local development needs none of this; see [setup.md](setup.md). The Playground's repository, bot, webhook and moderation are in [playground.md](playground.md).
 
 ## What runs where
 
@@ -23,7 +23,7 @@ The SQL server's name isn't written here, to avoid advertising the public endpoi
 
 How the app connects:
 - **The app** logs in to the database as `portfull_app`, a contained user that can read and write rows but can't change the schema.
-- **Migrations and CLI commands** (`seed-demo`, `connect-repo`) run from your machine with the server's admin login.
+- **Migrations and CLI commands** (`seed-demo`, `seed-playground`, `connect-repo`, `list-activity`, `remove-activity`) run from your machine with the server's admin login.
 - **Secrets** are Container Apps secrets, which the app reads as environment variables:
 
   | Secret | Environment variable |

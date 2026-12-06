@@ -60,7 +60,8 @@ def connect_repository(
     if project is None:
         raise ConnectRepositoryError(
             f'There is no project "{project_slug}". '
-            "To add the Acme Bakery demo project, run `flask --app app/app.py seed-demo`."
+            "To add a demo project, run `flask --app app/app.py seed-demo` (Acme Bakery) "
+            "or `flask --app app/app.py seed-playground` (the Playground)."
         )
     existing = session.scalar(select(Repository).where(Repository.github_id == github_id))
     if existing is not None:

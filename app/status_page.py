@@ -5,12 +5,16 @@ so the page shows real data without changing how it draws it. Only what the
 client sees leaves the server: no GitHub IDs, repository names or source
 keys. There's no Flask here; api.py serves the result.
 
+The one exception is a playground (docs/playground.md), a public demo whose
+page invites visitors to open an issue: it gets its repository's URL, and
+only its recent activity.
+
 The live feed (live.py) sends updates built by load_live_update() from the
 same serializers, so they can't drift from what the API returns.
 """
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -19,8 +23,16 @@ from sqlalchemy.orm import Session
 from models import ActivityEvent, Milestone, NextStep, ProgressNote, Project, Repository
 
 # The feed shows the newest events across the project's repositories; older
-# history isn't paged in the MVP.
+# history isn't paged in the MVP. web/index.js keeps an open page to the same
+# number of items.
 ACTIVITY_LIMIT = 50
+
+# A playground shows only this much recent activity: the page stays fresh,
+# and an unwanted title doesn't stay up for long.
+PLAYGROUND_WINDOW = timedelta(hours=24)
+# The issue template in the playground repository (its-bzak/portfull-playground,
+# .github/ISSUE_TEMPLATE/). Without it, GitHub shows a blank form instead.
+PLAYGROUND_ISSUE_TEMPLATE = "say-hello.md"
 
 
 def to_json_time(value: datetime) -> str:
@@ -46,6 +58,22 @@ def serialize_activity(event: ActivityEvent, repository_display_name: str) -> di
 def serialize_repository(repository: Repository) -> dict[str, Any]:
     """One part of the project, with the state of its automated checks (null until CI reports)."""
     return {"displayName": repository.display_name, "checks": repository.checks_state}
+
+
+def serialize_playground(project: Project, repositories: Sequence[Repository]) -> dict[str, Any] | None:
+    """Where a playground's visitors open an issue; None for every other project.
+
+    A playground has one repository; if it had more, the first in page order
+    is used. full_name was checked against OWNER/NAME when it was connected
+    (repositories.check_full_name), so it's safe in a URL path.
+    """
+    if not project.is_playground or not repositories:
+        return None
+    repository_url = f"https://github.com/{repositories[0].full_name}"
+    return {
+        "repositoryUrl": repository_url,
+        "newIssueUrl": f"{repository_url}/issues/new?template={PLAYGROUND_ISSUE_TEMPLATE}",
+    }
 
 
 def serialize_status_page(
@@ -82,6 +110,7 @@ def serialize_status_page(
         },
         "nextSteps": [{"title": step.title} for step in next_steps],
         "activity": [serialize_activity(event, display_name) for event, display_name in activity],
+        "playground": serialize_playground(project, repositories),
     }
 
 
@@ -106,13 +135,16 @@ def load_status_page(session: Session, slug: str) -> dict[str, Any] | None:
     next_steps = session.scalars(
         select(NextStep).where(NextStep.project_id == project.id).order_by(NextStep.position, NextStep.id)
     ).all()
-    activity_rows = session.execute(
+    activity_query = (
         select(ActivityEvent, Repository.display_name)
         .join(Repository, ActivityEvent.repository_id == Repository.id)
         .where(Repository.project_id == project.id)
         .order_by(ActivityEvent.occurred_at.desc(), ActivityEvent.id.desc())
         .limit(ACTIVITY_LIMIT)
-    ).all()
+    )
+    if project.is_playground:
+        activity_query = activity_query.where(ActivityEvent.occurred_at >= datetime.now(UTC) - PLAYGROUND_WINDOW)
+    activity_rows = session.execute(activity_query).all()
 
     return serialize_status_page(
         project,

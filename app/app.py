@@ -1,8 +1,10 @@
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import click
 from flask import Flask, Response, redirect, url_for
+from sqlalchemy.orm import Session
 
 # Importing these loads SQLAlchemy but not pyodbc, which only
 # database.get_engine() loads, on first use. So the status page still starts
@@ -10,8 +12,9 @@ from flask import Flask, Response, redirect, url_for
 import database
 from api import api
 from live import socketio
+from moderation import MAX_HOURS, ModerationError, describe, list_activity, remove_activity
 from repositories import ConnectRepositoryError, check_display_name, check_full_name, connect_repository
-from seed import DEMO_PROJECT_SLUG, seed_demo_project
+from seed import DEMO_PROJECT_SLUG, PLAYGROUND_PROJECT_SLUG, seed_demo_project, seed_playground_project
 from webhooks import webhooks
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -53,19 +56,33 @@ def status_page(slug: str) -> Response:
 @app.cli.command("seed-demo")
 def seed_demo_command() -> None:
     """Add the Acme Bakery demo project to the database (safe to run again)."""
+    _run_seed(seed_demo_project, "the Acme Bakery demo project")
+
+
+@app.cli.command("seed-playground")
+def seed_playground_command() -> None:
+    """Add the Playground project to the database (safe to run again)."""
+    _run_seed(seed_playground_project, f'the Playground project ("{PLAYGROUND_PROJECT_SLUG}")')
+
+
+def _open_session() -> Session:
+    """A database session, or a message saying what to set up instead of a traceback."""
     try:
-        session = database.get_session()
+        return database.get_session()
     except database.DatabaseConfigError as error:
         raise click.ClickException(str(error)) from error
 
+
+def _run_seed(seed: Callable[[Session], bool], description: str) -> None:
+    session = _open_session()
     with session:
-        added = seed_demo_project(session)
+        added = seed(session)
         session.commit()
 
     if added:
-        click.echo("Added the Acme Bakery demo project.")
+        click.echo(f"Added {description}.")
     else:
-        click.echo("The Acme Bakery demo project already exists; nothing changed.")
+        click.echo(f"{description[0].upper()}{description[1:]} already exists; nothing changed.")
 
 
 @app.cli.command("connect-repo")
@@ -108,6 +125,60 @@ def connect_repo_command(full_name: str, github_id: int, display_name: str, proj
         session.commit()
 
     click.echo(message)
+
+
+@app.cli.command("list-activity")
+@click.option(
+    "--project", "project_slug", default=PLAYGROUND_PROJECT_SLUG, show_default=True, help="The project's slug."
+)
+@click.option(
+    "--hours",
+    type=click.IntRange(min=1, max=MAX_HOURS),
+    default=24,
+    show_default=True,
+    help="How far back to look, by when the activity happened on GitHub.",
+)
+def list_activity_command(project_slug: str, hours: int) -> None:
+    """List a project's recent activity with the IDs that `remove-activity` takes."""
+    session = _open_session()
+    with session:
+        try:
+            events = list_activity(session, project_slug, hours)
+        except ModerationError as error:
+            raise click.ClickException(str(error)) from error
+        lines = [describe(event) for event in events]
+
+    window = "the last hour" if hours == 1 else f"the last {hours} hours"
+    if not lines:
+        click.echo(f'No activity on "{project_slug}" in {window}.')
+        return
+    click.echo(f'Activity on "{project_slug}" in {window}, newest first:')
+    for line in lines:
+        click.echo(line)
+
+
+@app.cli.command("remove-activity")
+@click.argument("ids", metavar="ID...", nargs=-1, required=True, type=click.IntRange(min=1))
+def remove_activity_command(ids: tuple[int, ...]) -> None:
+    """Remove activity from status pages, by the IDs `list-activity` shows.
+
+    Removes all of them or, if any ID is unknown, none.
+    """
+    session = _open_session()
+    with session:
+        try:
+            events = remove_activity(session, ids)
+        except ModerationError as error:
+            raise click.ClickException(str(error)) from error
+        # Described before the commit, which expires the deleted objects.
+        lines = [describe(event) for event in events]
+        session.commit()
+
+    click.echo(f"Removed {len(lines)} {'item' if len(lines) == 1 else 'items'}:")
+    for line in lines:
+        click.echo(line)
+    # The server can't be told from this process (see moderation.py).
+    click.echo("Pages already open keep showing them until they reload or reconnect.")
 
 
 if __name__ == "__main__":

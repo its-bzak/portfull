@@ -10,6 +10,8 @@ Project structure can be found in: [repository.md](repository.md).
 > **Status:** In development. MVP target: December 10, 2026, V1: December 31, 2026.
 >
 > **Demo:** [the Acme Bakery status page](https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io), hosted on Azure. Its activity feed fills up once the demo repositories are connected.
+>
+> **Try it live:** open [the Playground's status page](https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io/projects/playground), then [open an issue](https://github.com/its-bzak/portfull-playground/issues/new?template=say-hello.md) on [its repository](https://github.com/its-bzak/portfull-playground). The issue's title appears on the page about two seconds later, without a reload. A bot closes the issue shortly after, and that shows up too. You'll need a GitHub account.
 
 ---
 
@@ -35,7 +37,7 @@ The MVP focuses on one thing: turning real GitHub activity into a live, client-f
 - **Live activity feed.** Use Socket.IO to push new activity to the browser the moment a webhook arrives, without a page refresh.
 - **Client-facing status pages.** Give each project a simple page showing its current progress, last update, and what's coming next.
 - **Plain-English progress.** Translate technical development activity into information clients can actually understand. Progress notes and next steps are entered manually in the MVP.
-- **Public demo.** Provide an immediately accessible example project backed by 2–3 real GitHub repositories. No login required to explore the demo.
+- **Public demo.** Provide an immediately accessible example project backed by 2–3 real GitHub repositories, and a Playground where visitors open an issue and watch it appear live. No login required to explore the demo.
 
 <badge color="success">MVP target: December 10</badge>
 
@@ -86,6 +88,8 @@ GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfil
 5. Each open status page joins its project's room over Socket.IO. Once a delivery is stored, its new event, and any change to a repository's checks, is pushed to every page in that room, with no reload. A page that loses its connection reconnects and reloads the project, so it misses nothing.
 
    On the hosted demo, an event appears on an open page about 90 ms after its webhook is sent: the median of 30 test deliveries, of which about 34 ms is the server's work.
+
+   With real GitHub issues on the Playground, an item appears about 1.6 s after the issue is created: the median of 10, with a 95th percentile of 2.1 s. Nearly all of that is GitHub's own delay before it sends the webhook.
 6. Project progress and next steps are maintained separately, entered manually in the MVP.
 
 ### V1 architecture
@@ -149,6 +153,7 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 | Project progress | Manually maintained notes | Separates client-facing communication from raw technical activity |
 | Summaries | Manual for now, AI later | The client view works without AI; generated summaries are an enhancement, not a dependency |
 | Demo data | Real repositories behind Acme Bakery | Ensures the demo is populated with realistic activity |
+| Live demo for visitors | The Playground: issues opened on a public repository appear on their own status page, and a bot closes each one about 20 seconds later. The page shows only the last 24 hours | A visitor triggers a real webhook and watches the whole pipeline, with nothing staged. The bot's close adds a second live event and keeps the issue list empty |
 
 ### Architectural trade-offs
 
@@ -175,6 +180,18 @@ App Service was the first choice, but this Azure free trial has no App Service q
 
 The trade-off is the database firewall. Container Apps' outbound addresses can change, so Azure SQL admits Azure services in general, not only this app. The data is protected by TLS, a long random password, and an app login that can't change the schema. A private endpoint would close that gap in V1. The full reasoning is in [ADR 0001](docs/decisions/0001-host-on-azure-container-apps.md), and operations are in [docs/deploy.md](docs/deploy.md).
 
+**Why a Playground?**
+
+Visitors can't push to my repositories, but anyone with a GitHub account can open an issue. The Playground turns that into a live demonstration: the issue's title arrives by webhook, and is verified, stored and pushed to every open page in about two seconds, most of which is GitHub's own delay.
+
+The cost is moderation, because titles are public, untrusted text:
+- The page writes them with `textContent`.
+- It shows only the last 24 hours.
+- GitHub's interaction limits keep out accounts less than a day old.
+- Two commands, `list-activity` and `remove-activity`, find and remove an item.
+
+It's also the one page that names its repository, which a client's page never does. Operations are in [docs/playground.md](docs/playground.md).
+
 **Why no authentication in the MVP?**
 
 The initial goal is to demonstrate the client experience, not build an account-management system. A public demo removes friction for interviewers and potential users. In the MVP, webhooks are registered manually on the demo repositories. Authentication arrives in V1 to support multiple clients and developers with a multi-tenant architecture.
@@ -198,6 +215,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 - [x] Build the webhook endpoint with signature verification and delivery deduplication
 - [ ] Backfill repository history through the GitHub REST API
 - [x] Implement live activity feed with Socket.IO
+- [x] Open a Playground where anyone can trigger a live event
 - [x] Build client-facing project status page
 - [ ] Add plain-English progress and manually maintained next steps
 - [x] Write pytest tests for webhook handling

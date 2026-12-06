@@ -15,12 +15,13 @@ Current development context for Portfull. Verify against the codebase and Git st
   - Then the user's follow-up `19d77bb`, "fix: updated .env.example", merged as `744ff92`. It removed the placeholder secrets and renamed the URL placeholder to `<MSSQL_SA_PASSWORD>`.
   - The status page API (PR #7, `1d066ed`), including the `.env.example` fix: every variable listed, with **empty** values, never placeholders.
   - Hosting on Azure (PR #8, merged as `4352315`).
+  - The live activity feed (PR #9, merged as `2f15ac5`).
 - **Branches:**
-  - `main` at `4352315`, the same as `origin/main`.
-  - `feature/live-feed`: the current feature, 7 commits on `main`, **not pushed yet**. See "Live activity feed" below.
-  - `feature/azure-hosting` and `feature/status-page-api` are merged and can be deleted, locally and on origin.
-  - `gh` isn't installed, so PRs are opened from a prefilled compare link.
-- **Current feature: the live activity feed (Socket.IO), on `feature/live-feed`.** It's built, deployed and documented, and waits for the user to push the branch and open the PR.
+  - `main` at `2f15ac5`, the same as `origin/main`.
+  - `feature/playground`: the current feature, 6 commits on `main` plus the docs commit, **not pushed yet**. See "The Playground" below.
+  - `feature/live-feed`, `feature/azure-hosting` and `feature/status-page-api` are merged and can be deleted, locally and on origin.
+  - **The GitHub CLI is installed,** logged in as `its-bzak` with the `repo` and `workflow` scopes. It isn't on the PATH of Claude's shells: call `C:\Program Files\GitHub CLI\gh.exe`. PRs can now be opened with `gh pr create`.
+- **Current feature: the Playground, on `feature/playground`.** It's built, deployed, measured and documented, and waits for the user to push the branch and open the PR.
 - **Hosting on Azure:**
   - **Live:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
   - **Azure Container Apps, not App Service:**
@@ -29,9 +30,9 @@ Current development context for Portfull. Verify against the codebase and Git st
     - Details in `docs/decisions/0001-host-on-azure-container-apps.md`.
   - **Resources, all in `portfull-rg`, Central US:**
     - environment `portfull-env`: workload profiles, Consumption only;
-    - app `portfull`: image `ghcr.io/its-bzak/portfull:830cb8f`, revision `portfull--0000001`, 0.25 vCPU, 0.5 GiB, min = max = 1 replica;
-      - that image was built from `feature/live-feed` before its merge, as the plan's slice 5 required. If the PR changes code before it merges, deploy again from `main`;
-      - the rollback target is `4f2e253`, the hosting image;
+    - app `portfull`: image `ghcr.io/its-bzak/portfull:e28f645`, revision `portfull--0000002`, 0.25 vCPU, 0.5 GiB, min = max = 1 replica;
+      - that image was built from `feature/playground` before its merge, as the plan's slice 6 required. If the PR changes code before it merges, deploy again from `main`;
+      - the rollback target is `830cb8f`, the live feed's image. Its code runs fine on the new schema, because `is_playground` has a server default;
     - Log Analytics `portfull-logs`: 30 days, a 0.1 GB daily cap;
     - the Azure SQL server and database `portfull` (Basic), migrated and seeded, with the `portfull_app` login.
   - **About $10 a month.** The budget alert is $30 a month, at the billing-account scope.
@@ -43,9 +44,18 @@ Current development context for Portfull. Verify against the codebase and Git st
 
     `.env` and `.env.azure` sync to OneDrive with the repo.
   - **The SQL server's name is in Git history:** the hosting feature's `agent_plan.md`, merged in PR #8. It isn't in `docs/` or the current `agent_plan.md`. That's low risk with 32-character passwords.
-  - **Azure SQL holds only the seeded Acme Bakery project:** no repositories, activity or deliveries. The latency check's throwaway project and every test delivery were deleted.
-- **The user's local database is at head and seeded:** `alembic upgrade head` was run, and `flask seed-demo` added the Acme Bakery project. It has no repositories, activity or webhook deliveries: every end-to-end check removed its test rows.
-- **Tests (2026-12-06, `feature/live-feed`):** 297 passed with SQL Server running. With `DATABASE_URL` blank, 233 pass and 64 are skipped.
+  - **Azure SQL is at migration `6aabfde81023`** and holds two projects:
+    - Acme Bakery, with no repositories;
+    - the Playground, with `its-bzak/portfull-playground` connected.
+
+    There's no activity: the test issues' items were removed. `webhook_deliveries` keeps the test run's deliveries, which only serve to recognise redeliveries.
+- **The user's local database is at head (`6aabfde81023`) and seeded with Acme Bakery only:**
+  - no Playground project;
+  - no repositories, activity or webhook deliveries.
+
+  Every end-to-end check removed its test rows.
+- **Tests (2026-12-06, `feature/playground`):** 335 passed with SQL Server running. With `DATABASE_URL` blank, 257 pass and 78 are skipped.
+- **This machine's clock is about 1.06 s fast,** and Windows isn't syncing it (`w32tm /query /status`: "Local CMOS Clock"). Times compared with another machine's clock, such as GitHub's `delivered_at`, carry that offset. Fixing it needs an administrator: `w32tm /resync`.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
 - **This machine:**
   - Docker Desktop 4.101.0 is installed per user, in `AppData\Local\Programs\DockerDesktop`.
@@ -65,6 +75,49 @@ Current development context for Portfull. Verify against the codebase and Git st
 - **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
 - **Not built yet:** the backfill.
 - **The user's `.env`** has `DATABASE_URL` and `MSSQL_SA_PASSWORD` set, but no `GITHUB_WEBHOOK_SECRET`. Until it's set, the webhook endpoint answers 500 locally, by design. This was checked with lengths and booleans only.
+
+## The Playground (2026-12-06)
+
+- **Built, on `feature/playground`, one commit per slice:**
+  - `08e5dc6` the plan;
+  - `5708e83` `projects.is_playground` (migration `6aabfde81023`), `seed_playground_project()` and `flask seed-playground`;
+  - `e4cb569` the API: the 24-hour window and the `playground` links;
+  - `9758265` the page: "Try it live", no Progress block for a playground, and a live feed trimmed to 50;
+  - `e28f645` `app/moderation.py`, `flask list-activity` and `flask remove-activity`;
+  - `77957a8` the deployment and latency results in `agent_plan.md`;
+  - then the docs: README, `docs/playground.md`, CLAUDE.md, `docs/setup.md`, `docs/deploy.md`, `repository.md` and this file.
+- **User decisions (2026-12-06):**
+  - a bot closes each issue;
+  - Issues events only;
+  - the README links both pages, and `/` stays on Acme Bakery;
+  - the GitHub side scripted with `gh`;
+  - one commit per slice, no push until asked.
+- **Live:**
+  - **The repository:** `its-bzak/portfull-playground`, GitHub ID 1486242118. It's public, with blank issues, the wiki, projects and discussions off. Its local clone is `../portfull-playground`, and its first commit is `2491128`.
+  - **The webhook:** ID 721577616, Issues only.
+  - **The interaction limits:** "existing users", **expiring 2027-06-06 20:31 UTC.** Renew them before then (`docs/playground.md`).
+- **Measured** (10 real issues, 20 s apart, timed from `gh issue create` returning to the item in the DOM):
+  - "Added to the list": p50 1.64 s, p95 2.07 s;
+  - "Resolved" (the bot): p50 18.6 s, p95 22.6 s;
+  - server time per delivery p50 33 ms. The rest is GitHub's delay before sending.
+- **Discoveries:**
+  - **Extra deliveries:** GitHub sends an `issues` delivery with the action `status_changed` alongside each open and close, and `deleted` when an issue is deleted. Both are ignored with 200.
+  - **The deliveries API** (`repos/…/hooks/<id>/deliveries`) is cursor-paginated: `page=` is an error.
+  - **Issue closes:** the key of a "Resolved" item includes `closed_at`, so each close is its own item.
+  - **Live updates:** they don't apply the 24-hour window.
+  - **Pushing workflow files:** Git Credential Manager's token pushed `.github/workflows/` without a problem.
+- **Harnesses (scratchpad, not the repo):**
+  - `playground_check.mjs`: the local page check;
+  - `playground_latency.mjs`: real issues on the hosted page;
+  - `playground_deliveries.py`: GitHub's timings per delivery;
+  - `playground_logs.py`: the hosted log, checked for secrets, plus delivery timings;
+  - `playground_hook.py`: creates and shows the hook, and sets the limits; the secret goes through stdin;
+  - `hosted_playground_check.mjs`;
+  - `check_setup_playground.py`: runs `docs/setup.md`'s local Playground section.
+- **Known gaps:**
+  - Removals don't reach open pages until they reload.
+  - Relative times still don't refresh.
+  - Old Playground rows aren't pruned.
 
 ## Live activity feed (2026-12-06)
 
@@ -105,10 +158,7 @@ Current development context for Portfull. Verify against the codebase and Git st
   - The image digest changes on every build, even when every layer is cached, because BuildKit's provenance attestation records timestamps. Compare files or layers, not image IDs.
   - PowerShell 5.1's `Get-Content` reads UTF-8 as ANSI ("Reconnectingâ€¦"); pass `-Encoding UTF8`.
   - `C:/Windows/System32` isn't on this shell's PATH (`taskkill`), as with `curl.exe`.
-- **Known gaps, left for the Playground:**
-  - The live feed grows without limit on a page left open (trim to 50).
-  - Relative times don't refresh.
-  - There's no command to remove an unwanted event.
+- **Known gaps, left for the Playground:** the feed's growth on a page left open, and a command to remove an event, are now fixed. Relative times still don't refresh.
 
 ## Hosting options (presented 2026-12-06; the user chose A, all Azure)
 
@@ -223,7 +273,7 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 
 ## Recent decisions
 
-- **2026-12-06: the Playground for the MVP.**
+- **2026-12-06: the Playground for the MVP** (built; see "The Playground" above).
   - It's a public repository where a recruiter opens an issue and watches it appear on a status page.
   - The live feed was built so the Playground needs only configuration and a little UI ("Ready for the Playground" in `agent_plan.md`).
   - A GitHub App connect flow is a V1 possibility, not decided.
@@ -260,14 +310,8 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 
 ## Next steps (agreed priority, 2026-12-06)
 
-1. **Live feed:** done, and deployed as `830cb8f`. The user pushes `feature/live-feed` and opens the PR into `main`.
-2. **The Playground** (MVP):
-   - the `its-bzak/portfull-playground` repository, its webhook and its project;
-   - a "Try it live" link to a prefilled new-issue form;
-   - only the last 24 hours of activity, and the live feed trimmed to 50 items;
-   - GitHub's interaction limits;
-   - a command to remove an unwanted event;
-   - rerun the latency harness with real GitHub deliveries.
+1. **Live feed:** done and merged (PR #9).
+2. **The Playground:** done, and deployed as `e28f645`. The user pushes `feature/playground` and opens the PR into `main`. Renew its interaction limits before **2027-06-06**.
 3. **Demo repositories:**
    - Register webhooks on the demo repositories, pointing at `https://<app host>/webhooks/github`, with `APP_GITHUB_WEBHOOK_SECRET`.
    - Connect the repositories (with their GitHub IDs) through `dotenv -f .env.azure run -- flask ... connect-repo`, with a temporary firewall rule.

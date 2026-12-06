@@ -3,7 +3,18 @@
 import { fetchProject } from "./api.js";
 import { demoProject } from "./demo-data.js";
 import { subscribeToProject } from "./live.js";
-import { prependActivityItem, renderConnectionStatus, renderHeader, renderLoadError, renderProject } from "./render.js";
+import {
+    prependActivityItem,
+    renderConnectionStatus,
+    renderHeader,
+    renderLoadError,
+    renderProject,
+    trimActivity,
+} from "./render.js";
+
+// The API sends at most this many activity items (ACTIVITY_LIMIT in
+// app/status_page.py); a page left open keeps to the same number.
+const ACTIVITY_LIMIT = 50;
 
 // Written for clients: no status codes, nothing technical.
 const LOAD_ERRORS = {
@@ -61,11 +72,14 @@ function startLiveUpdates(slug, project) {
             prependActivityItem(item);
             shownIds.add(item.id);
         }
+        if (newItems.length > 0) {
+            trimActivity(ACTIVITY_LIMIT);
+        }
 
         const newest = Math.max(Date.parse(current.updatedAt), ...newItems.map((item) => Date.parse(item.occurredAt)));
         current = {
             ...current,
-            activity: [...newItems.reverse(), ...current.activity],
+            activity: [...newItems.reverse(), ...current.activity].slice(0, ACTIVITY_LIMIT),
             repositories: update.repositories ?? current.repositories,
             updatedAt: new Date(newest).toISOString(),
         };

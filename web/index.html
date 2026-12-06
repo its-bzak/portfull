@@ -44,14 +44,28 @@
 
         <main id="bottom-container" hidden>
             <!-- Left: what the developer writes for the client. -->
-            <section id="left-pane" class="pane" aria-labelledby="progress-heading">
-                <div class="section-heading">
-                    <h2 id="progress-heading">Progress</h2>
-                    <span id="milestone-summary" class="section-heading-meta"></span>
+            <section id="left-pane" class="pane" aria-label="Progress and next steps">
+                <!-- Only on a playground, a public demo (docs/playground.md). The text
+                     is fixed here; renderPlayground() sets only the link, from the API. -->
+                <section id="try-it" class="try-it" aria-labelledby="try-it-heading" hidden>
+                    <h2 id="try-it-heading">Try it live</h2>
+                    <p>Open an issue on GitHub. Its title appears under Recent activity within a second or two, and a bot closes it shortly after, which shows up too.</p>
+                    <p>
+                        <a id="try-it-link" class="button" target="_blank" rel="noopener noreferrer"><span id="try-it-icon" class="button-icon"></span>Open an issue on GitHub<span class="visually-hidden"> (opens in a new tab)</span></a>
+                    </p>
+                    <p class="try-it-note">Needs a GitHub account. Issue titles are public.</p>
+                </section>
+
+                <!-- A playground has no stages, so renderProject() hides this there. -->
+                <div id="progress-block" class="pane-group">
+                    <div class="section-heading">
+                        <h2 id="progress-heading">Progress</h2>
+                        <span id="milestone-summary" class="section-heading-meta"></span>
+                    </div>
+                    <!-- Decorative: #milestone-summary states the same progress in words. -->
+                    <div class="progress-bar" aria-hidden="true"><span id="progress-fill" class="progress-fill"></span></div>
+                    <ol id="milestones" class="checklist"></ol>
                 </div>
-                <!-- Decorative: #milestone-summary states the same progress in words. -->
-                <div class="progress-bar" aria-hidden="true"><span id="progress-fill" class="progress-fill"></span></div>
-                <ol id="milestones" class="checklist"></ol>
 
                 <article id="latest-note" class="callout" aria-labelledby="latest-note-heading" hidden>
                     <span id="latest-note-avatar" class="avatar" aria-hidden="true"></span>

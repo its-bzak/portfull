@@ -17,9 +17,11 @@ from sqlalchemy.orm import Session
 import models
 from status_page import (
     ACTIVITY_LIMIT,
+    PLAYGROUND_ISSUE_TEMPLATE,
     load_live_update,
     load_status_page,
     serialize_activity,
+    serialize_playground,
     serialize_repository,
     serialize_status_page,
     to_json_time,
@@ -158,6 +160,7 @@ def test_page_data_has_every_field_the_page_reads() -> None:
                 "occurredAt": "2026-12-05T14:30:00Z",
             }
         ],
+        "playground": None,
     }
 
 
@@ -208,6 +211,40 @@ def test_internal_fields_never_leave_the_server() -> None:
 
     for internal in ("9000000000101", "octo-org/website", "push:refs/heads/main", "github", "source"):
         assert internal not in text
+
+
+def playground_project() -> models.Project:
+    return models.Project(slug="playground", name="Portfull Playground", status="on_track", is_playground=True)
+
+
+def playground_repository(full_name: str = "its-bzak/portfull-playground") -> models.Repository:
+    return models.Repository(github_id=9_000_000_000_201, full_name=full_name, display_name="Playground")
+
+
+class TestSerializePlayground:
+    def test_a_playground_links_to_its_repository_and_issue_form(self) -> None:
+        assert serialize_playground(playground_project(), [playground_repository()]) == {
+            "repositoryUrl": "https://github.com/its-bzak/portfull-playground",
+            "newIssueUrl": (
+                "https://github.com/its-bzak/portfull-playground/issues/new?template=" + PLAYGROUND_ISSUE_TEMPLATE
+            ),
+        }
+
+    def test_a_playground_without_a_repository_has_no_link(self) -> None:
+        assert serialize_playground(playground_project(), []) is None
+
+    def test_other_projects_never_get_their_repository_url(self) -> None:
+        project = models.Project(slug="acme-bakery", name="Acme Bakery", status="on_track", is_playground=False)
+
+        assert serialize_playground(project, [playground_repository("octo-org/website")]) is None
+
+    def test_a_playground_with_several_repositories_uses_the_first_in_page_order(self) -> None:
+        first, second = playground_repository("octo-org/first"), playground_repository("octo-org/second")
+
+        link = serialize_playground(playground_project(), [first, second])
+
+        assert link is not None
+        assert link["repositoryUrl"] == "https://github.com/octo-org/first"
 
 
 # ---------------------------------------------------------- with the database
@@ -383,6 +420,44 @@ class TestLoadStatusPage:
 
         for internal in (str(github_id), "octo-org/website", "pull_request:42:merged"):
             assert internal not in text
+
+    def test_an_ordinary_project_shows_old_activity_and_no_playground(self, session: Session) -> None:
+        project = add_project(session)
+        website = add_repository(session, project, "Website", next(GITHUB_IDS))
+        add_event(session, website, datetime.now(UTC) - timedelta(days=30), "old", title="A month ago")
+
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert [item["title"] for item in page["activity"]] == ["A month ago"]
+        assert page["playground"] is None
+
+    def test_a_playground_shows_only_the_last_24_hours(self, session: Session) -> None:
+        project = add_project(session, is_playground=True)
+        repository = add_repository(session, project, "Playground", next(GITHUB_IDS))
+        now = datetime.now(UTC)
+        add_event(session, repository, now - timedelta(hours=25), "old", title="Yesterday's issue")
+        add_event(session, repository, now - timedelta(hours=1), "new", title="Today's issue")
+
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert [item["title"] for item in page["activity"]] == ["Today's issue"]
+        assert page["playground"] == {
+            "repositoryUrl": "https://github.com/octo-org/playground",
+            "newIssueUrl": f"https://github.com/octo-org/playground/issues/new?template={PLAYGROUND_ISSUE_TEMPLATE}",
+        }
+
+    def test_a_playground_with_nothing_recent_still_loads(self, session: Session) -> None:
+        project = add_project(session, is_playground=True)
+        repository = add_repository(session, project, "Playground", next(GITHUB_IDS))
+        add_event(session, repository, datetime.now(UTC) - timedelta(days=2), "old")
+
+        page = load_status_page(session, project.slug)
+
+        assert page is not None
+        assert page["activity"] == []
+        assert page["updatedAt"]  # falls back to the project's creation, so never null
 
 
 @pytest.mark.database
