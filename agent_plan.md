@@ -4,7 +4,7 @@ The goal, scope and definition of done for the feature in progress. This file is
 
 **Feature:** Host Portfull on Azure: the app in a container on Azure Container Apps, the database on Azure SQL Database
 **Branch:** `feature/azure-hosting`, created from `feature/status-page-api` at `a50d0d1`, because it deploys that work. Merge `main` into it once the status page API PR is merged.
-**Status:** Decisions confirmed by the user on 2026-12-06. Slices 2 (container image) and 3 (Azure SQL) are done. Slice 4 (Container Apps) is next.
+**Status:** Decisions confirmed by the user on 2026-12-06. Slices 2–5 are done: the app is live at https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io. Slice 6 (docs) is next.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -136,12 +136,12 @@ These are settled; implement them as written.
 ## Done when
 
 - [x] The image builds on this machine. On the Compose network, it serves the page with data from the local SQL Server and stores a signed delivery.
-- [ ] `https://<app host>/` redirects to `/projects/acme-bakery`, which shows the seeded demo from Azure SQL without the "Sample data" tag. It renders in Chrome at 1280 and 390 px with no overflow and no script errors.
-- [ ] A signed `ping` to `https://<app host>/webhooks/github` gets 200 `ignored`, and a wrong signature gets 401.
-- [ ] The app connects as `portfull_app`, which can't change the schema. Its `CREATE TABLE` fails; this was checked in slice 3.
-- [ ] Exactly one replica runs, with external HTTPS ingress, and secrets are referenced, not stored as plain environment variables.
-- [ ] The container logs show requests and no secrets.
-- [ ] Azure SQL's firewall holds only the Azure-services rule; `dev-machine` is removed.
+- [x] `https://<app host>/` redirects to `/projects/acme-bakery`, which shows the seeded demo from Azure SQL without the "Sample data" tag. It renders in Chrome at 1280 and 390 px with no overflow and no script errors.
+- [x] A signed `ping` to `https://<app host>/webhooks/github` gets 200 `ignored`, and a wrong signature gets 401.
+- [x] The app connects as `portfull_app`, which can't change the schema. Its `CREATE TABLE` fails; this was checked in slice 3.
+- [x] Exactly one replica runs, with external HTTPS ingress, and secrets are referenced, not stored as plain environment variables.
+- [x] The container logs show requests and no secrets.
+- [x] Azure SQL's firewall holds only the Azure-services rule; `dev-machine` is removed.
 - [x] A budget alert exists.
 - [ ] `pytest` passes, both with and without the local database.
 - [ ] The docs from slice 6 are written.
@@ -177,6 +177,29 @@ These are settled; implement them as written.
   - can insert a delivery (the test was rolled back);
   - gets "permission denied" on `CREATE TABLE`.
 
+## Slices 4 and 5 results (2026-12-06)
+
+- **Created in Central US:**
+  - the Log Analytics workspace `portfull-logs`: PerGB2018, 30-day retention, a 0.1 GB daily cap;
+  - the environment `portfull-env`: workload profiles, with only the Consumption profile, not zone-redundant. Its default domain is `purplerock-1631c0cd.centralus.azurecontainerapps.io`;
+  - the app `portfull`, from `ghcr.io/its-bzak/portfull:4f2e253`:
+    - 0.25 vCPU and 0.5 GiB;
+    - min and max 1 replica, in single revision mode;
+    - external ingress on port 8000, with HTTP redirected to HTTPS;
+    - the secrets `database-url`, `github-webhook-secret` and `secret-key`, referenced by `DATABASE_URL`, `GITHUB_WEBHOOK_SECRET` and `SECRET_KEY`. No environment variable holds a plain value;
+  - the SQL firewall rule `AllowAllWindowsAzureIps`. `dev-machine` was removed after the checks.
+- **The demo:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
+- **Checked over HTTPS:**
+  - `/` gets 302 to `/projects/acme-bakery`, in 0.3 s.
+  - The API returns the seeded Acme Bakery from Azure SQL: 5 milestones, 4 next steps, no activity yet. An unknown slug gets 404.
+  - `/index.js` is served as `text/javascript`, and `http://` gets 301 to `https://`.
+  - In headless Chrome at 1280 and 390 px: the seeded demo, no "Sample data" tag, no overflow, no console messages.
+  - A signed `ping` got 200 `ignored` in 0.18 s, and the app stored its delivery as `portfull_app`. A wrong signature got 401, and nothing was stored. The test delivery was deleted afterwards.
+- **Logs:**
+  - The console log shows gunicorn's start, with one `gthread` worker, and the access log. The system log shows the revision's events.
+  - Neither holds any of the four secrets (the webhook secret, the Flask key and both database passwords), and neither do the Azure CLI's files under `~/.azure`.
+  - Console logs reach Log Analytics, in `ContainerAppConsoleLogs_CL`.
+
 ## Out of scope
 
 - **Socket.IO:** the next feature. This one only makes sure the ingress and the single process are ready for it.
@@ -209,6 +232,8 @@ These are settled; implement them as written.
 - **A free trial starts with App Service quota 0** for every tier, even F1, at least in Central US and West US 3. Read it at `Microsoft.Web/locations/<region>/providers/Microsoft.Quota/quotas`.
 - **Quota requests need an MFA-authenticated sign-in** (`MFARequired`). A CLI token whose `amr` is only `pwd` is refused.
 - **Budgets on a Microsoft Customer Agreement** can sit at the billing-account scope. `az consumption budget list` (subscription scope) doesn't show them.
+- **`az monitor log-analytics query` needs a CLI extension,** and in a non-interactive shell its install prompt fails. Call the query API through `az rest --resource https://api.loganalytics.io` instead.
+- **`az containerapp logs show --type system`** only accepts `--format json`.
 
 ## References
 
