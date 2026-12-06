@@ -44,12 +44,12 @@
 
         <main id="bottom-container" hidden>
             <!-- Left: what the developer writes for the client. -->
-            <section id="left-pane" class="pane" aria-label="Progress and next steps">
+            <section id="left-pane" class="pane" aria-label="Progress and updates">
                 <!-- Only on a playground, a public demo (docs/playground.md). The text
                      is fixed here; renderPlayground() sets only the link, from the API. -->
                 <section id="try-it" class="try-it" aria-labelledby="try-it-heading" hidden>
                     <h2 id="try-it-heading">Try it live</h2>
-                    <p>Open an issue on GitHub. Its title appears under Recent activity within a second or two, and a bot closes it shortly after, which shows up too.</p>
+                    <p>Open an issue on GitHub. Its title appears under Recent activity within a second or two, and a bot closes it shortly after, which shows up too. Nothing is staged, and only the last 24 hours are shown.</p>
                     <p>
                         <a id="try-it-link" class="button" target="_blank" rel="noopener noreferrer"><span id="try-it-icon" class="button-icon"></span>Open an issue on GitHub<span class="visually-hidden"> (opens in a new tab)</span></a>
                     </p>
@@ -67,18 +67,14 @@
                     <ol id="milestones" class="checklist"></ol>
                 </div>
 
-                <article id="latest-note" class="callout" aria-labelledby="latest-note-heading" hidden>
-                    <span id="latest-note-avatar" class="avatar" aria-hidden="true"></span>
-                    <div class="callout-content">
-                        <h3 id="latest-note-heading" class="visually-hidden">Latest update</h3>
-                        <p id="latest-note-body"></p>
-                        <p class="callout-meta"><span id="latest-note-author"></span> · <time id="latest-note-date"></time></p>
-                    </div>
-                </article>
-
-                <h2 id="next-steps-heading">What's next</h2>
-                <ol id="next-steps" class="checklist" aria-labelledby="next-steps-heading"></ol>
-                <p id="next-steps-empty" class="empty-state" hidden>Next steps will be shared soon.</p>
+                <!-- The developer's messages, posted as /update comments on GitHub
+                     (docs/setup.md). A playground has none, so renderProject() hides this there. -->
+                <section id="updates" class="pane-group updates" aria-labelledby="updates-heading">
+                    <h2 id="updates-heading">Updates from your developer</h2>
+                    <ol id="updates-list" class="updates-list" aria-live="polite"></ol>
+                    <p id="updates-empty" class="empty-state" hidden>Your developer's updates will appear here.</p>
+                    <button id="updates-more" class="link-button" type="button" aria-controls="updates-list" aria-expanded="false" hidden></button>
+                </section>
             </section>
 
             <!-- Right: what GitHub reports, translated into plain English. -->

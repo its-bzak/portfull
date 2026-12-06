@@ -486,6 +486,50 @@ p {
     font-size: var(--font-size-meta);
 }
 
+/* The developer's messages: a list of callouts, newest first. */
+.updates {
+    margin-top: var(--space-4);
+}
+
+.updates-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.updates-list .callout {
+    margin-top: 0;
+}
+
+/* Lets a long word or link wrap instead of widening the pane. */
+.updates-list .callout-content {
+    min-width: 0;
+}
+
+.update-body {
+    white-space: pre-line;   /* the comment's line breaks */
+    overflow-wrap: anywhere;
+}
+
+/* A button that reads as a link: "Show 3 earlier updates". */
+.link-button {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-accent);
+    font: inherit;
+    font-size: var(--font-size-meta);
+    cursor: pointer;
+}
+
+.link-button:hover {
+    text-decoration: underline;
+}
+
 /* ----------------------------------------------------- activity pane */
 
 .activity-feed {
@@ -568,8 +612,9 @@ p {
     font-size: var(--font-size-small);
 }
 
-/* Briefly highlights events that arrive while the page is open. */
-.activity-item.is-new {
+/* Briefly highlights events and notes that arrive while the page is open. */
+.activity-item.is-new,
+.update.is-new {
     animation: highlight-new 3s ease-out;
 }
 
@@ -583,7 +628,8 @@ p {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .activity-item.is-new {
+    .activity-item.is-new,
+    .update.is-new {
         animation: none;
     }
 }

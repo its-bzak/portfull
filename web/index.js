@@ -8,6 +8,7 @@ import {
     renderConnectionStatus,
     renderHeader,
     renderLoadError,
+    renderNotes,
     renderProject,
     trimActivity,
 } from "./render.js";
@@ -58,13 +59,25 @@ function show(result) {
 }
 
 // Keeps an open page in step with the project. Each update adds the activity
-// the page doesn't show yet and redraws the header (checks, last updated); a
-// reconnect reloads everything, because updates sent meanwhile were missed.
+// the page doesn't show yet, redraws the developer's notes when they changed,
+// and redraws the header (checks, last updated); a reconnect reloads
+// everything, because updates sent meanwhile were missed.
 function startLiveUpdates(slug, project) {
     let current = project;
     let shownIds = new Set(project.activity.map((item) => item.id));
 
+    function applyNotes(notes) {
+        // The update holds every note, so an edited or removed one is right
+        // too; only notes the page didn't have are highlighted.
+        const shownNoteIds = new Set((current.notes ?? []).map((note) => note.id));
+        const arrived = notes.filter((note) => !shownNoteIds.has(note.id));
+        renderNotes(notes, { highlightIds: new Set(arrived.map((note) => note.id)) });
+        return arrived;
+    }
+
     function applyUpdate(update) {
+        const arrivedNotes = update.notes ? applyNotes(update.notes) : [];
+
         const newItems = (update.activity ?? []).filter((item) => !shownIds.has(item.id));
         // Oldest first, so the newest ends up at the top of the feed.
         newItems.sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
@@ -76,10 +89,15 @@ function startLiveUpdates(slug, project) {
             trimActivity(ACTIVITY_LIMIT);
         }
 
-        const newest = Math.max(Date.parse(current.updatedAt), ...newItems.map((item) => Date.parse(item.occurredAt)));
+        const newest = Math.max(
+            Date.parse(current.updatedAt),
+            ...newItems.map((item) => Date.parse(item.occurredAt)),
+            ...arrivedNotes.map((note) => Date.parse(note.createdAt)),
+        );
         current = {
             ...current,
             activity: [...newItems.reverse(), ...current.activity].slice(0, ACTIVITY_LIMIT),
+            notes: update.notes ?? current.notes,
             repositories: update.repositories ?? current.repositories,
             updatedAt: new Date(newest).toISOString(),
         };
