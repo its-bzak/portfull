@@ -80,8 +80,9 @@ GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfil
 1. When a repository is connected, Portfull backfills its recent commits, pull requests, and issues through the GitHub REST API.
 2. From then on, GitHub sends a webhook for each new event.
 3. Flask verifies the webhook's signature, ignores duplicate deliveries, and stores the event in SQL Server.
-4. Socket.IO broadcasts the new event to every browser viewing that project.
-5. Project progress and next steps are maintained separately, entered manually in the MVP.
+4. A client's status page (`/projects/<slug>`) loads the project's current state from `GET /api/projects/<slug>`: its progress, next steps, the result of each repository's automated checks, and the 50 newest events, already written in plain English.
+5. Socket.IO broadcasts each new event to every browser viewing that project.
+6. Project progress and next steps are maintained separately, entered manually in the MVP.
 
 ### V1 architecture
 
@@ -135,6 +136,7 @@ A core goal of Portfull is to make deliberate engineering decisions: build the p
 | Timestamps | `DATETIMEOFFSET`, always UTC | GitHub sends some times with the author's local offset; converting on the way in keeps ordering and display unambiguous |
 | Real-time updates | Socket.IO | Pushes webhook events straight to the browser |
 | Frontend serving | Flask serves the static files in `web/` | One origin for the page, the API and Socket.IO; no frontend build step |
+| Running without a database | The page shows labelled sample data, only when the API says no database is configured | Anyone can run the page with no Docker or accounts; every other failure shows an error, so a client never sees made-up progress as theirs |
 | Authentication | Public demo without login | Interviewers and visitors can explore immediately |
 | Project progress | Manually maintained notes | Separates client-facing communication from raw technical activity |
 | Summaries | Manual for now, AI later | The client view works without AI; generated summaries are an enhancement, not a dependency |
@@ -180,7 +182,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 - [x] Build the webhook endpoint with signature verification and delivery deduplication
 - [ ] Backfill repository history through the GitHub REST API
 - [ ] Implement live activity feed with Socket.IO
-- [ ] Build client-facing project status page
+- [x] Build client-facing project status page
 - [ ] Add plain-English progress and manually maintained next steps
 - [x] Write pytest tests for webhook handling
 - [ ] Configure demo using real repositories and register their webhooks
@@ -227,7 +229,7 @@ The activation command depends on your shell:
 
 If PowerShell says running scripts is disabled, allow local scripts for your account once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again.
 
-Start the app and open http://127.0.0.1:5000 to see the client status page. Until the API and live updates are built, the page shows sample data.
+Start the app and open http://127.0.0.1:5000, which takes you to the Acme Bakery demo at `/projects/acme-bakery`. Without a database, the page shows sample data, tagged "Sample data". With the local database from [docs/setup.md](docs/setup.md), it shows the project's real progress and the activity stored from its connected repositories. Live updates, without reloading, come with Socket.IO.
 
 ```bash
 flask --app app/app.py run --debug

@@ -1,0 +1,122 @@
+"""A project's status page data, read from the database and shaped for JSON.
+
+The shape is demoProject's in web/demo-data.js, which web/render.js renders,
+so the page shows real data without changing how it draws it. Only what the
+client sees leaves the server: no GitHub IDs, repository names or source
+keys. There's no Flask here; api.py serves the result.
+
+The live feed (Socket.IO) will send new activity through serialize_activity(),
+so it can't drift from what the API returns.
+"""
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from models import ActivityEvent, Milestone, NextStep, ProgressNote, Project, Repository
+
+# The feed shows the newest events across the project's repositories; older
+# history isn't paged in the MVP.
+ACTIVITY_LIMIT = 50
+
+
+def to_json_time(value: datetime) -> str:
+    """Format an aware datetime as ISO 8601 UTC to the second: "2026-12-05T14:30:00Z"."""
+    if value.utcoffset() is None:
+        raise ValueError("Timestamps must be timezone-aware; a naive datetime has no time zone.")
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def serialize_activity(event: ActivityEvent, repository_display_name: str) -> dict[str, Any]:
+    """One feed item, as the page's activity list and the live feed show it."""
+    return {
+        # The live feed will use the ID to avoid showing an event twice.
+        "id": event.id,
+        "kind": event.kind,
+        "repository": repository_display_name,
+        "title": event.title,
+        "occurredAt": to_json_time(event.occurred_at),
+    }
+
+
+def serialize_status_page(
+    project: Project,
+    *,
+    repositories: Sequence[Repository],
+    milestones: Sequence[Milestone],
+    latest_note: ProgressNote | None,
+    next_steps: Sequence[NextStep],
+    activity: Sequence[tuple[ActivityEvent, str]],
+) -> dict[str, Any]:
+    """Build the page's data from loaded rows; activity pairs each event with its repository's display name."""
+    # Projects have no updated_at column (schema v1): "last updated" is the
+    # newest thing the client can see. The project's creation time is the
+    # fallback, so updatedAt is never null; render.js throws on a missing time.
+    candidates = [project.created_at, *(event.occurred_at for event, _ in activity)]
+    if latest_note is not None:
+        candidates.append(latest_note.created_at)
+
+    return {
+        "slug": project.slug,
+        "name": project.name,
+        "summary": project.summary,
+        "status": project.status,
+        "updatedAt": to_json_time(max(candidates)),
+        "repositories": [
+            {"displayName": repository.display_name, "checks": repository.checks_state} for repository in repositories
+        ],
+        "milestones": [{"title": milestone.title, "state": milestone.state} for milestone in milestones],
+        "latestNote": None
+        if latest_note is None
+        else {
+            "body": latest_note.body,
+            "author": latest_note.author,
+            "createdAt": to_json_time(latest_note.created_at),
+        },
+        "nextSteps": [{"title": step.title} for step in next_steps],
+        "activity": [serialize_activity(event, display_name) for event, display_name in activity],
+    }
+
+
+def load_status_page(session: Session, slug: str) -> dict[str, Any] | None:
+    """Return the status page data for the project with slug, or None if there's no such project."""
+    project = session.scalar(select(Project).where(Project.slug == slug))
+    if project is None:
+        return None
+
+    repositories = session.scalars(
+        select(Repository).where(Repository.project_id == project.id).order_by(Repository.display_name, Repository.id)
+    ).all()
+    milestones = session.scalars(
+        select(Milestone).where(Milestone.project_id == project.id).order_by(Milestone.position, Milestone.id)
+    ).all()
+    # Only the newest note: the progress_notes relationship loads them all,
+    # oldest first, and the list only grows.
+    latest_note = session.scalars(
+        select(ProgressNote)
+        .where(ProgressNote.project_id == project.id)
+        .order_by(ProgressNote.created_at.desc(), ProgressNote.id.desc())
+        .limit(1)
+    ).first()
+    next_steps = session.scalars(
+        select(NextStep).where(NextStep.project_id == project.id).order_by(NextStep.position, NextStep.id)
+    ).all()
+    activity_rows = session.execute(
+        select(ActivityEvent, Repository.display_name)
+        .join(Repository, ActivityEvent.repository_id == Repository.id)
+        .where(Repository.project_id == project.id)
+        .order_by(ActivityEvent.occurred_at.desc(), ActivityEvent.id.desc())
+        .limit(ACTIVITY_LIMIT)
+    ).all()
+
+    return serialize_status_page(
+        project,
+        repositories=repositories,
+        milestones=milestones,
+        latest_note=latest_note,
+        next_steps=next_steps,
+        activity=[(event, display_name) for event, display_name in activity_rows],
+    )

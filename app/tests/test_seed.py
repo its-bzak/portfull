@@ -30,20 +30,23 @@ def fresh_engine_cache() -> Iterator[None]:
 def test_the_app_starts_without_a_database_or_the_odbc_driver() -> None:
     # pyodbc needs an ODBC driver manager (unixODBC on macOS and Linux), so
     # importing the app must not load it, and the status page must work with
-    # no DATABASE_URL. Importing database code is fine: only get_engine()
-    # loads pyodbc. A fresh interpreter, because this test process may have
-    # loaded pyodbc already.
+    # no DATABASE_URL: the page loads, and the API says there's no database,
+    # so the page shows its sample data. Importing database code is fine: only
+    # get_engine() loads pyodbc. A fresh interpreter, because this test
+    # process may have loaded pyodbc already.
     check = (
         "import sys, app; "
-        "status = app.app.test_client().get('/').status_code; "
-        "print('pyodbc' in sys.modules, status)"
+        "client = app.app.test_client(); "
+        "page = client.get('/projects/acme-bakery').status_code; "
+        "api = client.get('/api/projects/acme-bakery').status_code; "
+        "print('pyodbc' in sys.modules, page, api)"
     )
     environment = {name: value for name, value in os.environ.items() if name != "DATABASE_URL"}
     result = subprocess.run(
         [sys.executable, "-c", check], cwd=APP_DIR, env=environment, capture_output=True, text=True, check=True
     )
 
-    assert result.stdout.strip() == "False 200"
+    assert result.stdout.strip() == "False 200 503"
 
 
 @pytest.mark.usefixtures("fresh_engine_cache")

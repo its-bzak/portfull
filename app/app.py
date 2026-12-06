@@ -1,20 +1,21 @@
 from pathlib import Path
 
 import click
-from flask import Flask, Response
+from flask import Flask, Response, redirect, url_for
 
 # Importing these loads SQLAlchemy but not pyodbc, which only
 # database.get_engine() loads, on first use. So the status page still starts
 # on machines without a database or the ODBC driver (see CLAUDE.md).
 import database
+from api import api
 from repositories import ConnectRepositoryError, check_display_name, check_full_name, connect_repository
 from seed import DEMO_PROJECT_SLUG, seed_demo_project
 from webhooks import webhooks
 
 # The frontend is plain static files in web/ (no build step). Serving them from
-# the site root keeps the page, the future API and the future Socket.IO
-# connection on one origin, and keeps asset URLs identical to a plain static
-# server (/styles.css, /index.js).
+# the site root keeps the page, the API and the future Socket.IO connection
+# on one origin, and keeps asset URLs absolute (/styles.css, /index.js), so
+# they work from any page path, such as /projects/<slug>.
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 app = Flask(__name__, static_folder=WEB_DIR, static_url_path="")
@@ -22,11 +23,23 @@ app = Flask(__name__, static_folder=WEB_DIR, static_url_path="")
 # Flask refuses it with 413 before reading it into memory.
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 app.register_blueprint(webhooks)
+app.register_blueprint(api)
 
 
 @app.get("/")
-def status_page() -> Response:
-    """Serve the client-facing status page (renders demo data until the API exists)."""
+def home() -> Response:
+    """Send visitors to the demo project, the MVP's one public status page."""
+    return redirect(url_for("status_page", slug=DEMO_PROJECT_SLUG))
+
+
+@app.get("/projects/<slug>")
+def status_page(slug: str) -> Response:
+    """Serve a project's client-facing status page.
+
+    index.js reads the slug from the URL and loads the project from the API.
+    Any slug gets the page, without touching the database, so the page still
+    loads with no database; whether the project exists is the API's answer.
+    """
     return app.send_static_file("index.html")
 
 
