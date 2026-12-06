@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 import models
+import deliveries
 from deliveries import record_delivery
 from github_events import Translation, translate_event
 
@@ -204,3 +205,197 @@ def test_only_stored_results_name_their_repository(
     assert (stored.status, stored.stored, stored.repository_id) == ("stored", [], repository.id)
     assert duplicate.repository_id is None
     assert ignored.repository_id is None
+
+
+# ------------------------------------------------------- the developer's notes
+
+COMMENT_ID = 9_000_000_000_501  # the comment in the issue_comment payloads
+
+
+def notes_of(session: Session, repository: models.Repository) -> list[models.ProgressNote]:
+    session.expire_all()  # read back from the database, not the identity map
+    statement = (
+        select(models.ProgressNote)
+        .where(models.ProgressNote.project_id == repository.project_id)
+        .order_by(models.ProgressNote.id)
+    )
+    return list(session.scalars(statement))
+
+
+def test_an_update_comment_stores_a_note_for_the_project(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    result = record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_created"))
+
+    assert (result.status, result.stored, result.repository_id) == ("stored", [], repository.id)
+    assert result.notes_changed is True
+    [note] = notes_of(session, repository)
+    assert note.github_comment_id == COMMENT_ID
+    assert note.author == "octocat"
+    assert note.body.startswith("The online ordering form is ready for review.\n")
+    assert note.created_at == datetime(2026, 12, 5, 14, 30, tzinfo=UTC)  # the comment's, not the delivery's
+    assert events_of(session, repository) == []  # a message isn't activity
+
+
+def test_an_edit_rewrites_the_note_in_place(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_created"))
+    [original] = notes_of(session, repository)
+    original_id = original.id
+
+    result = record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_edited"))
+
+    assert result.notes_changed is True
+    [edited] = notes_of(session, repository)
+    assert edited.id == original_id
+    assert edited.body.endswith("so customers can pay online.")
+    assert edited.created_at == datetime(2026, 12, 5, 14, 30, tzinfo=UTC)
+
+
+def test_an_edit_that_arrives_first_stores_the_note(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    # Or a comment edited into an /update: either way there's no note yet.
+    record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_edited"))
+
+    [note] = notes_of(session, repository)
+    assert note.github_comment_id == COMMENT_ID
+
+
+def test_a_replayed_comment_under_a_new_delivery_id_stays_one_note(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    # The delivery ID isn't signed; the comment ID is the second line of defence.
+    translation = translate("issue_comment", "issue_comment_created")
+
+    record_delivery(session, uuid4(), "issue_comment", translation)
+    replay = record_delivery(session, uuid4(), "issue_comment", translation)
+
+    assert replay.status == "stored"
+    assert len(notes_of(session, repository)) == 1
+
+
+def test_a_redelivered_comment_is_a_duplicate_and_changes_nothing(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    delivery_id = uuid4()
+    translation = translate("issue_comment", "issue_comment_created")
+
+    record_delivery(session, delivery_id, "issue_comment", translation)
+    second = record_delivery(session, delivery_id, "issue_comment", translation)
+
+    assert second.status == "duplicate"
+    assert second.notes_changed is False
+    assert len(notes_of(session, repository)) == 1
+
+
+@pytest.mark.parametrize(
+    ("payload_name", "changes"),
+    [
+        ("issue_comment_deleted", {}),
+        ("issue_comment_edited", {"body": "Thanks, looks good!"}),
+    ],
+    ids=["deleted", "edited without /update"],
+)
+def test_a_comment_that_is_no_longer_an_update_removes_its_note(
+    session: Session,
+    repository: models.Repository,
+    translate: Callable[..., Translation],
+    load_payload: LoadPayload,
+    payload_name: str,
+    changes: dict[str, Any],
+) -> None:
+    record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_created"))
+    payload = load_payload(payload_name)
+    payload["comment"].update(changes)
+
+    result = record_delivery(session, uuid4(), "issue_comment", translate_event("issue_comment", payload, RECEIVED_AT))
+
+    assert result.status == "stored"
+    assert result.notes_changed is True
+    assert notes_of(session, repository) == []
+
+
+def test_removing_a_note_that_was_never_stored_changes_nothing(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    # Deleting any comment on any issue sends a delivery; most were never messages.
+    result = record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_deleted"))
+
+    assert result.status == "stored"
+    assert result.notes_changed is False
+
+
+def test_notes_not_from_github_are_left_alone(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    seeded = models.ProgressNote(project_id=repository.project_id, body="Design is signed off.", author="Portfull")
+    session.add(seeded)
+    session.flush()
+
+    record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_created"))
+    record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_deleted"))
+
+    assert [note.body for note in notes_of(session, repository)] == ["Design is signed off."]
+
+
+def test_a_comment_by_someone_without_write_access_stores_no_note(
+    session: Session, repository: models.Repository, load_payload: LoadPayload
+) -> None:
+    delivery_id = uuid4()
+    payload = load_payload("issue_comment_created")
+    payload["comment"]["author_association"] = "NONE"
+
+    result = record_delivery(session, delivery_id, "issue_comment", translate_event("issue_comment", payload, RECEIVED_AT))
+
+    assert result.status == "ignored"
+    assert result.notes_changed is False
+    assert notes_of(session, repository) == []
+    assert delivery_exists(session, delivery_id)
+
+
+def test_a_comment_from_an_unconnected_repository_stores_no_note(
+    session: Session, repository: models.Repository, load_payload: LoadPayload
+) -> None:
+    payload = load_payload("issue_comment_created")
+    payload["repository"]["id"] = REPOSITORY_ID + 1  # not connected to any project
+
+    result = record_delivery(session, uuid4(), "issue_comment", translate_event("issue_comment", payload, RECEIVED_AT))
+
+    assert (result.status, result.reason) == ("ignored", "repository not connected")
+    assert count(session, models.ProgressNote, models.ProgressNote.github_comment_id == COMMENT_ID) == 0
+
+
+def test_activity_deliveries_leave_the_notes_unchanged(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    result = record_delivery(session, uuid4(), "issues", translate("issues", "issues_opened"))
+
+    assert result.notes_changed is False
+
+
+def test_a_note_stored_by_a_concurrent_delivery_is_rewritten(
+    session: Session,
+    repository: models.Repository,
+    translate: Callable[..., Translation],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two deliveries for one comment at once: the first lookup misses the
+    # other's row, so the insert hits the unique index and must update instead.
+    record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_created"))
+    real_lookup = deliveries._note_for_comment
+    lookups: list[int] = []
+
+    def lookup_that_misses_once(lookup_session: Session, comment_id: int) -> models.ProgressNote | None:
+        lookups.append(comment_id)
+        return None if len(lookups) == 1 else real_lookup(lookup_session, comment_id)
+
+    monkeypatch.setattr(deliveries, "_note_for_comment", lookup_that_misses_once)
+
+    result = record_delivery(session, uuid4(), "issue_comment", translate("issue_comment", "issue_comment_edited"))
+
+    assert result.status == "stored"
+    assert lookups == [COMMENT_ID, COMMENT_ID]
+    [note] = notes_of(session, repository)
+    assert note.body.endswith("so customers can pay online.")

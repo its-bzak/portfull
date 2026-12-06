@@ -89,12 +89,13 @@ def receive_github_webhook() -> tuple[Response, int]:
     # The time covers verifying, storing and publishing; GitHub waits about
     # 10 seconds for the answer.
     current_app.logger.info(
-        "Webhook delivery %s (%s %r): %s%s in %.0f ms",
+        "Webhook delivery %s (%s %r): %s%s%s in %.0f ms",
         delivery_id,
         event,
         action,
         result.status,
         f" ({result.reason})" if result.reason else "",
+        ", notes changed" if result.notes_changed else "",
         (perf_counter() - started) * 1000,
     )
     if result.status == "duplicate":

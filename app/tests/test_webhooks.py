@@ -399,3 +399,92 @@ def test_stored_deliveries_are_logged_without_secrets_or_payloads(
     assert SECRET not in caplog.text
     assert sign(body).removeprefix("sha256=") not in caplog.text
     assert "Menu prices" not in caplog.text  # no payload content
+
+
+# ---------------------------------------------------- the developer's messages
+
+
+def notes_of(session: Session, repository_id: int) -> list[models.ProgressNote]:
+    session.expire_all()
+    project_id = select(models.Repository.project_id).where(models.Repository.id == repository_id).scalar_subquery()
+    return list(session.scalars(select(models.ProgressNote).where(models.ProgressNote.project_id == project_id)))
+
+
+@pytest.mark.database
+def test_an_update_comment_becomes_a_note_edits_follow_and_a_deletion_removes_it(
+    client: FlaskClient, app_session: Session, repository_id: int, load_payload: LoadPayload
+) -> None:
+    created = post_delivery(client, encode(load_payload("issue_comment_created")), event="issue_comment")
+
+    assert created.status_code == 200
+    assert created.json == {"status": "stored", "activity": 0}
+    [note] = notes_of(app_session, repository_id)
+    assert note.body.endswith("so customers can pay when they order.")
+    assert events_of(app_session, repository_id) == []
+
+    edited = post_delivery(client, encode(load_payload("issue_comment_edited")), event="issue_comment")
+
+    assert edited.json == {"status": "stored", "activity": 0}
+    [note] = notes_of(app_session, repository_id)
+    assert note.body.endswith("so customers can pay online.")
+
+    deleted = post_delivery(client, encode(load_payload("issue_comment_deleted")), event="issue_comment")
+
+    assert deleted.json == {"status": "stored", "activity": 0}
+    assert notes_of(app_session, repository_id) == []
+
+
+@pytest.mark.database
+def test_a_redelivered_comment_is_a_duplicate(
+    client: FlaskClient, app_session: Session, repository_id: int, load_payload: LoadPayload
+) -> None:
+    body = encode(load_payload("issue_comment_created"))
+    delivery_id = str(uuid4())
+
+    post_delivery(client, body, event="issue_comment", headers={"X-GitHub-Delivery": delivery_id})
+    second = post_delivery(client, body, event="issue_comment", headers={"X-GitHub-Delivery": delivery_id})
+
+    assert second.status_code == 200
+    assert second.json == {"status": "duplicate"}
+    assert len(notes_of(app_session, repository_id)) == 1
+    assert delivery_count(app_session, delivery_id) == 1
+
+
+@pytest.mark.database
+def test_a_comment_by_someone_without_write_access_is_ignored_and_recorded(
+    client: FlaskClient, app_session: Session, repository_id: int, load_payload: LoadPayload
+) -> None:
+    payload = variant(load_payload("issue_comment_created"), "comment", author_association="NONE")
+    delivery_id = str(uuid4())
+
+    response = post_delivery(client, encode(payload), event="issue_comment", headers={"X-GitHub-Delivery": delivery_id})
+
+    assert response.status_code == 200
+    assert response.json == {
+        "status": "ignored",
+        "reason": "comment by an author who can't write to the repository (NONE)",
+    }
+    assert notes_of(app_session, repository_id) == []
+    assert delivery_count(app_session, delivery_id) == 1
+
+
+@pytest.mark.database
+def test_note_changes_are_logged_without_the_message(
+    client: FlaskClient,
+    app_session: Session,
+    repository_id: int,
+    load_payload: LoadPayload,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    delivery_id = str(uuid4())
+
+    post_delivery(
+        client,
+        encode(load_payload("issue_comment_created")),
+        event="issue_comment",
+        headers={"X-GitHub-Delivery": delivery_id},
+    )
+
+    assert f"Webhook delivery {delivery_id} (issue_comment 'created'): stored, notes changed in " in caplog.text
+    assert "card payments" not in caplog.text  # no message content
