@@ -3,8 +3,8 @@
 The goal, scope and definition of done for the work in progress. This file is rewritten at the start of each feature; history lives in Git and `session_memory.md`.
 
 **Feature:** Finishing the MVP: the next three tasks
-**Branch:** each task gets its own branch from `main` (at `6838182`, after the Playground PR, #10). Task 1 is on `feature/client-updates`.
-**Status:** Task 1 is done: merged (PR #12, `9052902`) and deployed on 2026-12-06. Task 2, the backfill, is next. Its plan below was approved by the user on 2026-12-06. When a task starts, its detailed plan (slices, tests, gotchas) is written under it and approved by the user first.
+**Branch:** each task gets its own branch from `main` (at `6838182`, after the Playground PR, #10). Task 1 was on `feature/client-updates`; task 2 is on `feature/backfill`.
+**Status:** Task 1 is done: merged (PR #12, `9052902`) and deployed on 2026-12-06. Task 2, the backfill, is built and verified locally on `feature/backfill` (2026-12-06), not pushed yet. Its plan below was approved by the user on 2026-12-06. When a task starts, its detailed plan (slices, tests, gotchas) is written under it and approved by the user first.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -89,34 +89,45 @@ Tick the MVP roadmap's last items by the MVP target, December 10, 2026:
 
 ## Task 2: the backfill
 
-**Branch:** `feature/backfill`. **Size:** about 1–2 days.
+**Branch:** `feature/backfill`, from `main` at `5ff8163`. **Size:** about 1–2 days. **Status:** the plan below was approved on 2026-12-06; being built.
 
 **Why:** webhooks only report new events, so a newly connected repository's page starts empty.
 
-**Approach:**
-- **A new command, `flask backfill OWNER/NAME`,** plus a `--backfill` option on `connect-repo`.
-- **It reads the GitHub REST API with `GITHUB_TOKEN`:** a fine-grained, read-only token for public repositories. It's kept in `.env` and `.env.azure`, never in the image.
-- **HTTP through Python's `urllib`,** as elsewhere: no new dependency. It respects the rate-limit headers.
-- **What it loads:**
-  - the newest issues and pull requests: opened, merged, closed;
-  - the latest CI result, for `checks_state`;
-  - task 1's `/update` comments on `client-updates` issues.
+**User decisions (2026-12-06):**
+- **Pushes are left out.** Since October 2025, the Events API keeps pushes for only 30 days (300 events at most), and its push payload no longer gives a commit count (`ref`, `head` and `before` only). Counting would cost one request per push, and could count a merge differently from the webhook. Pushes show from the moment a repository is connected.
+- **How far back: the 50 newest items per repository,** `ACTIVITY_LIMIT` in `status_page.py`, which is what the page shows.
 
-  Enough to fill the page's 50 items.
-- **Same keys as the webhooks:** `issue:<n>:opened`, `issue:<n>:closed:<closed_at>`, `pull_request:<n>:merged`, `push:<ref>:<after>`. The unique (`repository_id`, `source_key`) constraint then makes a backfill safe to run again, and it never duplicates a webhook's event.
-- **It doesn't publish to open pages.** It runs in its own process, like `remove-activity`, so pages see it when they reload.
+**Claude's calls, approved with the plan:**
+- **The token is optional.** `GITHUB_TOKEN` (a fine-grained, read-only token for public repositories) is used when it's set. Without one, requests are unauthenticated: 60 an hour, and a backfill takes about 6.
+- **The same titles and keys as webhooks:** each REST object is wrapped in a webhook-shaped payload and passed to `github_events.translate_event()`, so the wording, the keys and every rule have one source. A test checks this against the webhook fixtures.
+- **`connect-repo --backfill`, with `--github-id` optional:** the ID is looked up on GitHub when it's left out, and checked against GitHub's when it's given. Without either, `connect-repo` never calls GitHub, as before.
+- **GitHub first, then the database:** everything is fetched before the transaction, so a GitHub error changes nothing.
+- **The repository is matched by GitHub ID,** not by name, so a renamed one still matches.
+- **It doesn't publish to open pages.** It runs in its own process, like `remove-activity`; pages see it when they reload.
 
-**To decide when it starts:**
-- **Pushes:** the REST API keeps no push history.
-  - The repository Events API has PushEvents for the last 90 days, up to 300 events. Their `ref` and `head` would reproduce the webhook's push keys; check what its payload still includes.
-  - Otherwise, leave pushes out of the backfill.
-- **How far back:** the 50 newest items, or a number of days.
+**Slices, one commit each:**
+0. `docs: plan the backfill`: this section.
+1. `refactor: share storing a translation between webhooks and the backfill`: `deliveries.apply_translation()`, with no change in behaviour.
+2. `feat: read the GitHub REST API`: `app/github_api.py`, over `urllib`. It handles pagination, sends requests only to `https://api.github.com/`, explains errors (the rate limit, 401, 404), and never puts the token in a message.
+3. `feat: translate repository history into activity and notes`: the pure part of `app/backfill.py`, recorded REST responses in `app/tests/payloads/rest_*.json`, and the tests.
+4. `feat: backfill a connected repository`: fetching and storing, `flask backfill OWNER/NAME`, and `connect-repo --backfill`.
+5. `docs: document the backfill`: README, `docs/setup.md`, `docs/deploy.md`, CLAUDE.md, `.env.example`, `session_memory.md` and this file.
+
+No migration: the unique `(repository_id, source_key)` constraint already exists.
+
+**Known limits:**
+- Pushes from before the connection aren't loaded.
+- A pull request opened as a draft gets its "Ready for review" time from when it was opened; the webhook uses when it became ready.
+- An `/update` comment deleted on GitHub while the repository wasn't connected stays: the backfill writes notes and never removes them.
+- Only an issue's latest close is loaded.
+- In a repository with very frequent CI, check results can fill much of the 50, as they do live.
 
 **Done when:**
-- [ ] Backfilling a repository fills its page. Running it again adds nothing, and a webhook for an event already backfilled adds nothing.
-- [ ] The tests use recorded REST responses in `app/tests/payloads/`, never the network.
-- [ ] `GITHUB_TOKEN` is never printed, and its setup is documented. It's already in `.env.example` and the README's table.
-- [ ] The README item is ticked.
+- [x] Backfilling a repository fills its page. Running it again adds nothing, and a webhook for an event already backfilled adds nothing.
+- [x] The tests use recorded REST responses in `app/tests/payloads/`, never the network (a request through the real opener fails the test).
+- [x] `GITHUB_TOKEN` is never printed, and its setup is documented (`docs/setup.md`, step 7).
+- [x] The README item is ticked.
+- [x] Checked against real public repositories, locally: `its-bzak/portfull` (24 items) and `its-bzak/portfull-playground` (20), 5 requests each without a token.
 
 ## Task 3: real repositories behind Acme Bakery
 

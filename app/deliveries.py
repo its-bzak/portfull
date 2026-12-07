@@ -3,7 +3,8 @@
 record_delivery() works inside the caller's transaction and never commits, so
 a delivery and what it brings (activity, checks, the developer's notes) are
 stored together or not at all. If processing fails, nothing is stored, and a
-manual redelivery from GitHub still works.
+manual redelivery from GitHub still works. apply_translation() is the storing
+half, which the backfill uses too.
 """
 
 from dataclasses import dataclass, field
@@ -63,6 +64,28 @@ def record_delivery(session: Session, delivery_id: UUID, event: str, translation
     if repository is None:
         return DeliveryResult("ignored", "repository not connected")
 
+    applied = apply_translation(session, repository, translation)
+    session.flush()
+    return DeliveryResult(
+        "stored", stored=applied.stored, repository_id=repository.id, notes_changed=applied.notes_changed
+    )
+
+
+@dataclass(frozen=True)
+class AppliedTranslation:
+    """What apply_translation() changed: the new activity, if any, and whether the notes changed."""
+
+    stored: list[ActivityEvent] = field(default_factory=list)
+    notes_changed: bool = False
+
+
+def apply_translation(session: Session, repository: Repository, translation: Translation) -> AppliedTranslation:
+    """Store what a translation means for a connected repository. The caller commits.
+
+    Shared by webhook deliveries and the backfill, which has no delivery ID.
+    An activity that's already stored (same repository and source_key) is
+    skipped, so the two never store the same event twice.
+    """
     if translation.checks_state is not None:
         repository.checks_state = translation.checks_state
 
@@ -98,8 +121,7 @@ def record_delivery(session: Session, delivery_id: UUID, event: str, translation
     if translation.removed_note_comment_id is not None:
         notes_changed = _remove_note(session, translation.removed_note_comment_id)
 
-    session.flush()
-    return DeliveryResult("stored", stored=stored, repository_id=repository.id, notes_changed=notes_changed)
+    return AppliedTranslation(stored, notes_changed)
 
 
 def _write_note(session: Session, project_id: int, note: DeveloperNote) -> None:

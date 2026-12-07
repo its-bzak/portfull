@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Their non-technical clients, who view a read-only status page.
 - Recruiters and interviewers exploring the public demo (no login).
 
-**Current status:** MVP (in development). The schema, the webhook endpoint, the status page API and the live activity feed (Socket.IO) are built: the page shows real data from SQL Server, and new activity appears without a reload. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The Playground is live: issues opened on the public repository `its-bzak/portfull-playground` appear on `/projects/playground` (`docs/playground.md`). The developer's updates for the client are `/update` comments on a GitHub issue labelled `client-updates`; they replaced the seeded note and "What's next" (`docs/setup.md`). The backfill is not built yet.
+**Current status:** MVP (in development). The schema, the webhook endpoint, the status page API and the live activity feed (Socket.IO) are built: the page shows real data from SQL Server, and new activity appears without a reload. The app is deployed on Azure Container Apps with Azure SQL Database (`docs/deploy.md`). The Playground is live: issues opened on the public repository `its-bzak/portfull-playground` appear on `/projects/playground` (`docs/playground.md`). The developer's updates for the client are `/update` comments on a GitHub issue labelled `client-updates`; they replaced the seeded note and "What's next" (`docs/setup.md`). The backfill is built: `connect-repo --backfill` and `flask backfill` load a repository's recent history through the REST API (`docs/setup.md`, step 7).
 
 **Primary goals:**
 - Turn real GitHub activity into a live, client-facing status page.
@@ -64,18 +64,24 @@ How a webhook delivery reaches an open page:
 4. The route commits, then `live.publish_delivery()` emits `project-update` to the room `project:<slug>`, built by `status_page.load_live_update()`. When the notes changed, the update holds all of them (`notes`), so an edit or a removal needs no merging.
 5. In the browser, `index.js` loads `GET /api/projects/<slug>` through `api.js` and subscribes through `live.js`. It merges each update's activity by `id`, redraws the notes when the update has them, and after a reconnect reloads the whole project. `render.js` draws it.
 
+How the backfill (`flask backfill`, `connect-repo --backfill`) fills the same tables:
+1. `backfill.fetch_repository()` and `fetch_history()` read GitHub through `github_api.GitHubClient` (urllib; `GITHUB_TOKEN` optional): about 6 requests, all before the database is written, so a GitHub error changes nothing.
+2. `translate_history()` (pure) wraps each REST object (issue, pull request, workflow run, `/update` comment) in a webhook-shaped payload and calls `translate_event()`, so the titles, `source_key`s and rules are the webhooks' own. It keeps the `ACTIVITY_LIMIT` newest, every note, and the checks state the newest run left. Pushes aren't backfilled.
+3. `store_history()` stores them with `deliveries.apply_translation()`, `record_delivery()`'s storing half, with no delivery ID. It doesn't publish: open pages see it when they reload.
+
 Contracts between the backend and `web/`:
 - Code values in `models.py` must equal the keys of their objects in `web/render.js`: `PROJECT_STATUSES`, `CHECKS_STATES` (`CHECK_STATES` in `render.js`), `MILESTONE_STATES` (`MILESTONE_STATE_TEXT`) and `ACTIVITY_KINDS` (`test_models.py`).
 - `load_status_page()` returns the keys `demoProject` uses in `web/demo-data.js` (`test_status_page.py`).
 - `ACTIVITY_LIMIT = 50` appears in both `status_page.py` and `web/index.js`, and no test compares them.
 - A new activity kind touches `models.ACTIVITY_KINDS`, a hand-written migration for its CHECK constraint (§11), a translator in `github_events.py`, `ACTIVITY_KINDS` in `render.js`, and a payload in `app/tests/payloads/`.
+- The backfill reuses the translators, so a change in `github_events.py` changes what it stores too. `test_backfill.py` checks that each webhook fixture's object gets the same key, title and time both ways; a new event needs a REST recording and a case there.
 
 ## 4. Project Structure
 
 ```text
 portfull/
 ├── app/                  # Flask backend
-│   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `seed-playground`, `connect-repo`, `list-activity`, `remove-activity`; `python app/app.py` runs it with Socket.IO
+│   ├── app.py            # Flask entry point; web/ at the site root, /projects/<slug> (/ redirects to the demo); `seed-demo`, `seed-playground`, `connect-repo`, `backfill`, `list-activity`, `remove-activity`; `python app/app.py` runs it with Socket.IO
 │   ├── database.py       # SQLAlchemy engine from DATABASE_URL (lazy), get_session(), check_connection()
 │   ├── models.py         # SQLAlchemy models (schema), UtcDateTime, naming convention
 │   ├── github_events.py  # Webhook signatures; event → plain-English activity, /update comment → developer note (no Flask, no database)
@@ -85,11 +91,13 @@ portfull/
 │   ├── live.py           # Socket.IO: a room per project (project:<slug>); publish_delivery() after a stored delivery
 │   ├── api.py            # Blueprint: GET /api/projects/<slug> (404, 500, 503 with code database_not_configured)
 │   ├── repositories.py   # connect_repository() for `flask connect-repo`
+│   ├── github_api.py     # GitHubClient: GitHub's REST API over urllib; pagination, errors, the token only to api.github.com
+│   ├── backfill.py       # fetch_repository(), fetch_history(), translate_history() (pure), store_history()
 │   ├── moderation.py     # list_activity(), remove_activity(), describe(), printable() for `list-activity` and `remove-activity`
 │   ├── seed.py           # The Acme Bakery demo project (milestones, notes worded as demo-data.js) and the Playground
 │   ├── requirements.txt  # Python dependencies (runtime and test)
 │   └── tests/            # pytest tests; conftest.py loads .env, database fixtures
-│       └── payloads/     # Trimmed GitHub webhook payloads (placeholder repo octo-org/website)
+│       └── payloads/     # Trimmed GitHub webhook payloads, and recorded REST responses (rest_*.json); placeholder repo octo-org/website
 ├── docs/
 │   ├── setup.md          # Local SQL Server in Docker, ODBC driver, troubleshooting
 │   ├── deploy.md         # Azure: deploy, roll back, migrations, secrets, logs, costs, first-time setup
@@ -147,6 +155,9 @@ alembic check                                     # models and database match?
 flask --app app/app.py seed-demo                  # add the Acme Bakery demo project
 flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name "Website"
                                                   # connect a repo (--project defaults to acme-bakery)
+flask --app app/app.py connect-repo OWNER/NAME --display-name "Website" --backfill
+                                                  # look the ID up on GitHub, connect, and load its history
+flask --app app/app.py backfill OWNER/NAME        # load a connected repo's recent history (safe to run again)
 flask --app app/app.py seed-playground            # add the Playground project
 flask --app app/app.py list-activity              # recent activity with IDs (--project playground, --hours 24 by default)
 flask --app app/app.py remove-activity ID ID      # remove those items: all, or none if an ID is unknown
@@ -237,6 +248,8 @@ For complex tasks:
 
 Webhook handling must be tested for at least: a valid delivery, a missing or invalid signature, a duplicate delivery ID, and each supported event type (`push`, `pull_request`, `issues`, `issue_comment`, `workflow_run`). Payload fixtures live in `app/tests/payloads/` and use the placeholder repository `octo-org/website` (ID `9000000000101`); load them with the `load_payload` fixture.
 
+The backfill's tests use recorded REST responses (`rest_*.json`, the same repository). No test reaches GitHub: the autouse `github_is_unreachable` fixture in `conftest.py` fails any real request, and the `github` fixture (`FakeGitHub`) answers code that builds its own client, such as the CLI, from the recordings.
+
 ## 9. Git Conventions
 
 - Do not overwrite unrelated user changes.
@@ -293,6 +306,12 @@ Security:
   - `progress_notes.github_comment_id` has a **filtered** unique index (`WHERE github_comment_id IS NOT NULL`): SQL Server allows only one NULL in a UNIQUE constraint, and seeded notes have none. Use the same pattern for any other nullable unique column.
   - Notes belong to the project, not the repository: removing a repository leaves its notes.
   - Messages are plain text, shown with `white-space: pre-line`. Don't render their Markdown: that would need `innerHTML`.
+- **The backfill** (`docs/setup.md`, step 7):
+  - **Pushes aren't backfilled:** the REST API keeps no push history, and since October 2025 the Events API's pushes have no commit count (`ref`, `head`, `before` only).
+  - **Pull request lists have `merged_at` but no `merged` flag,** which the webhook translator needs; `backfill` sets it from `merged_at`.
+  - **The token goes only to `https://api.github.com/`:** `GitHubClient` checks every URL, including next-page links, and follows redirects only there, because urllib copies `Authorization` to a redirect. Never put the token in a message, `repr()` or log.
+  - **Any GitHub Actions workflow on the default branch counts as CI,** bots included: the Playground's issue bot shows as "Automated checks passed" when its repository is backfilled. The webhook translator does the same.
+  - **`flask` loads `.env` without overriding,** so under `dotenv -f .env.azure run`, `.env.azure`'s values win and `GITHUB_TOKEN` can stay in `.env`.
 - **`next_steps` is no longer read or shown,** but the table and `NextStep` stay: dropping them in the same deploy would break the revision still running between the migration and the deploy. Drop them in a later migration, once no running code reads them.
 - **Adding a value to a coded column** (`models.coded`) needs a hand-written migration that drops and re-creates its `CHECK` constraint: autogenerate doesn't detect it. `test_migrations.py` fails until that migration exists.
 - **Database tests use the local dev database,** inside a transaction that's rolled back (the `session` fixture). They fail, rather than skip, when the schema is behind: run `alembic upgrade head`.
@@ -316,6 +335,7 @@ Security:
   - **Its bot must close issues with the reason `completed`,** or the close isn't shown. It must never expand issue text (`github.event.issue.title`, the body) in a `run:` step, only the number through `env:`.
   - **The app's domain is written outside this repository:** in the bot's comment, the issue template, the Playground's README and homepage, and its webhook. Update them if the domain changes.
   - **Its interaction limits expire 2027-06-06 20:31 UTC.** Renew them with the command in `docs/playground.md`.
+- **`dotenv run` needs a command by name:** `dotenv -f .env.azure run -- .venv/Scripts/alembic.exe` fails with "Command not found". Activate the venv (or put `.venv/Scripts` on `PATH`) and call `alembic` or `flask`.
 - **`az` on Windows is a `.cmd` file:** cmd.exe interprets `&` (in every database URL) and parentheses in its arguments, and values typed on a command line stay in shell history. Pass secrets as `"@file"` (quoted, for PowerShell) and delete the file.
 
 ## 12. Documentation

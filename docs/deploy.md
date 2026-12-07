@@ -23,7 +23,7 @@ The SQL server's name isn't written here, to avoid advertising the public endpoi
 
 How the app connects:
 - **The app** logs in to the database as `portfull_app`, a contained user that can read and write rows but can't change the schema.
-- **Migrations and CLI commands** (`seed-demo`, `seed-playground`, `connect-repo`, `list-activity`, `remove-activity`) run from your machine with the server's admin login.
+- **Migrations and CLI commands** (`seed-demo`, `seed-playground`, `connect-repo`, `backfill`, `list-activity`, `remove-activity`) run from your machine with the server's admin login.
 - **Secrets** are Container Apps secrets, which the app reads as environment variables:
 
   | Secret | Environment variable |
@@ -101,10 +101,12 @@ Azure SQL's firewall admits only Azure services, so first allow your own IP addr
 az sql server firewall-rule create -g portfull-rg -s <server> -n dev-machine --start-ip-address <your IP> --end-ip-address <your IP>
 
 dotenv -f .env.azure run -- alembic upgrade head
-dotenv -f .env.azure run -- flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name "Website"
+dotenv -f .env.azure run -- flask --app app/app.py connect-repo OWNER/NAME --display-name "Website" --backfill
 
 az sql server firewall-rule delete -g portfull-rg -s <server> -n dev-machine
 ```
+
+`GITHUB_TOKEN`, if you use one, can stay in `.env` alone: `flask` also loads `.env`, but never overrides a variable that's already set, so `.env.azure`'s `DATABASE_URL` still wins. The backfill reads GitHub before it writes anything, and it doesn't reach pages already open; they show the new items when they reload ([setup.md](setup.md), step 7).
 
 To find your IP:
 - The portal's SQL server **Networking** page offers "Add your client IPv4 address".

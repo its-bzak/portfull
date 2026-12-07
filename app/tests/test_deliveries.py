@@ -207,6 +207,34 @@ def test_only_stored_results_name_their_repository(
     assert ignored.repository_id is None
 
 
+def test_apply_translation_stores_without_recording_a_delivery(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    # The backfill's way in: it has no delivery ID to record.
+    deliveries_before = count(session, models.WebhookDelivery)
+
+    applied = deliveries.apply_translation(session, repository, translate("workflow_run", "workflow_run_completed"))
+    session.flush()
+
+    assert [event.source_key for event in applied.stored] == [event.source_key for event in events_of(session, repository)]
+    assert len(applied.stored) == 1
+    assert repository.checks_state == "passing"
+    assert applied.notes_changed is False
+    assert count(session, models.WebhookDelivery) == deliveries_before
+
+
+def test_a_delivery_of_activity_already_applied_stores_no_second_copy(
+    session: Session, repository: models.Repository, translate: Callable[..., Translation]
+) -> None:
+    # A backfilled event, then the webhook for the same event.
+    deliveries.apply_translation(session, repository, translate("issues", "issues_opened"))
+
+    result = record_delivery(session, uuid4(), "issues", translate("issues", "issues_opened"))
+
+    assert (result.status, result.stored) == ("stored", [])
+    assert len(events_of(session, repository)) == 1
+
+
 # ------------------------------------------------------- the developer's notes
 
 COMMENT_ID = 9_000_000_000_501  # the comment in the issue_comment payloads

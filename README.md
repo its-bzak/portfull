@@ -32,7 +32,7 @@ Portfull is being built in two stages: an MVP built on the production architectu
 The MVP focuses on one thing: turning real GitHub activity into a live, client-facing project status page, using the same event-driven architecture the finished product will run on.
 
 - **GitHub webhooks.** Receive pushes, pull requests, issues, and CI status as they happen. Every delivery is signature-verified and processed idempotently.
-- **History backfill.** When a repository is connected, load its recent history once through the GitHub REST API, since webhooks only report new events.
+- **History backfill.** When a repository is connected, load its recent pull requests, issues, CI results and developer updates once through the GitHub REST API, since webhooks only report new events.
 - **Microsoft SQL Server.** Store repositories, events, and project progress in SQL Server, with SQLAlchemy models and Alembic migrations.
 - **Live activity feed.** Use Socket.IO to push new activity to the browser the moment a webhook arrives, without a page refresh.
 - **Client-facing status pages.** Give each project a simple page showing its current progress, last update, and what's coming next.
@@ -81,7 +81,7 @@ GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfil
                   Client Dashboard
 ```
 
-1. When a repository is connected, Portfull backfills its recent commits, pull requests, and issues through the GitHub REST API.
+1. When a repository is connected (`flask connect-repo OWNER/NAME --backfill`), Portfull backfills its 50 newest events (pull requests, issues and CI results) and the developer's updates through the GitHub REST API. Each one is translated exactly as its webhook would have been, so a backfilled event and a later webhook for it are stored once. Pushes start from the connection: GitHub's REST API keeps no push history.
 2. From then on, GitHub sends a webhook for each new event.
 3. Flask verifies the webhook's signature, ignores duplicate deliveries, and stores the event in SQL Server.
 4. A client's status page (`/projects/<slug>`) loads the project's current state from `GET /api/projects/<slug>`: its progress, the developer's 20 newest updates, the result of each repository's automated checks, and the 50 newest events, already written in plain English.
@@ -167,7 +167,7 @@ A live dashboard is the product, and polling would only approximate it while bur
 
 - **Authenticity:** every delivery's `X-Hub-Signature-256` header is checked against the shared webhook secret before anything is stored.
 - **Duplicates:** the `X-GitHub-Delivery` ID is the primary key of a `webhook_deliveries` table, so a redelivered event is ignored. It's a separate table because backfilled events have no delivery ID, and SQL Server allows only one NULL in a unique column.
-- **History:** webhooks only report new events, so connecting a repository triggers a one-time REST API backfill.
+- **History:** webhooks only report new events, so a repository is backfilled once through the REST API when it's connected. About 6 requests per repository; a token is optional for public repositories.
 - **Local development:** a tunnel forwards GitHub's deliveries to the local Flask server.
 
 Recovering events that were never delivered (for example, during downtime) is deferred to V1's reconciliation job.
@@ -213,7 +213,7 @@ Plain-English progress is the point of the client view, but it doesn't depend on
 - [x] Provision a hosted SQL Server instance
 - [x] Create database models and the first Alembic migration
 - [x] Build the webhook endpoint with signature verification and delivery deduplication
-- [ ] Backfill repository history through the GitHub REST API
+- [x] Backfill repository history through the GitHub REST API
 - [x] Implement live activity feed with Socket.IO
 - [x] Open a Playground where anyone can trigger a live event
 - [x] Build client-facing project status page
@@ -281,11 +281,11 @@ The status page doesn't need SQL Server, Docker or a webhook tunnel. To work on 
 
 ### Configuration
 
-Portfull uses environment variables, which the app, the `flask` commands and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. `DATABASE_URL` and `GITHUB_WEBHOOK_SECRET` are read so far; the others are for upcoming features.
+Portfull uses environment variables, which the app, the `flask` commands and the tests load from a `.env` file (copy [.env.example](.env.example) to start). Never commit secrets or access tokens. `DATABASE_URL`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_TOKEN` are read so far; `SECRET_KEY` is for an upcoming feature.
 
 | Variable | Purpose |
 |---|---|
-| `GITHUB_TOKEN` | Access GitHub repositories for the history backfill |
+| `GITHUB_TOKEN` | Optional: a read-only token for the history backfill. Without one, GitHub allows 60 requests an hour, about 10 backfills ([docs/setup.md](docs/setup.md)) |
 | `GITHUB_WEBHOOK_SECRET` | Verify that webhook deliveries come from GitHub |
 | `DATABASE_URL` | SQLAlchemy URL for SQL Server (see [docs/setup.md](docs/setup.md)) |
 | `MSSQL_SA_PASSWORD` | Password for the local SQL Server container's `sa` login (Docker Compose) |
