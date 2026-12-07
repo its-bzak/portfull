@@ -66,7 +66,7 @@ GitHub ──webhooks──► Flask Backend ◄──REST API (one-time backfil
 | Layer | Technology |
 |---|---|
 | Backend | Python, Flask, Flask-SocketIO |
-| Frontend | HTML, CSS, JavaScript (no framework, no build step) |
+| Frontend | HTML, CSS, JavaScript |
 | GitHub integration | Webhooks + REST API backfill |
 | Database | Microsoft SQL Server (Docker locally, Azure SQL Database hosted) |
 | ORM and migrations | SQLAlchemy, Alembic |
