@@ -13,6 +13,8 @@ import github_api
 from github_api import API_BASE, GitHubApiError, GitHubClient
 
 TOKEN = "github_pat_test_0123456789abcdef"  # not a real token
+# Captured at import: conftest.py's github_is_unreachable replaces it in every test.
+REAL_DEFAULT_OPENER = github_api._default_opener
 
 
 def headers_of(values: dict[str, str] | None = None) -> Message:
@@ -122,6 +124,19 @@ def test_get_list_follows_next_links_until_the_last_page() -> None:
     assert [request.full_url for request in opener.requests][1] == second
 
 
+def test_requests_are_counted_including_failed_ones() -> None:
+    opener = FakeOpener(FakeResponse({}), FakeResponse([1], page_link(API_BASE + "repositories/1/issues?page=2")),
+                        FakeResponse([2]), http_error(404))
+    client = GitHubClient(None, opener=opener)
+
+    client.get("/repos/octo-org/website")
+    client.get_list("/repos/octo-org/website/issues", limit=10)
+    with pytest.raises(GitHubApiError):
+        client.get("/repos/octo-org/missing")
+
+    assert client.requests_made == 4
+
+
 def test_get_list_stops_at_the_limit() -> None:
     opener = FakeOpener(FakeResponse([1, 2, 3], page_link(API_BASE + "repositories/1/issues?page=2")))
 
@@ -186,7 +201,7 @@ def test_redirects_are_followed_only_within_the_api(new_url: str, followed: bool
 
 
 def test_the_default_opener_uses_the_redirect_guard() -> None:
-    opener = github_api._default_opener()
+    opener = REAL_DEFAULT_OPENER()
 
     handlers = opener.__self__.handlers  # the OpenerDirector behind .open
     assert any(isinstance(handler, github_api._ApiOnlyRedirectHandler) for handler in handlers)

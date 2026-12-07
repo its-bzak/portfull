@@ -58,6 +58,8 @@ class GitHubClient:
     def __init__(self, token: str | None, *, opener: Opener | None = None) -> None:
         self._token = token or None  # an empty GITHUB_TOKEN means no token
         self._opener = opener or _default_opener()
+        # Requests sent, for the backfill's report: without a token, GitHub allows 60 an hour.
+        self.requests_made = 0
 
     @property
     def authenticated(self) -> bool:
@@ -105,6 +107,7 @@ class GitHubClient:
         if self._token is not None:
             headers["Authorization"] = f"Bearer {self._token}"
         request = urllib.request.Request(url, headers=headers)
+        self.requests_made += 1
         try:
             with self._opener(request, timeout=TIMEOUT_SECONDS) as response:
                 raw = response.read()

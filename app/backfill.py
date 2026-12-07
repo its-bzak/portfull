@@ -14,15 +14,53 @@ Pushes aren't loaded. The REST API keeps no push history, and since October
 2025 the Events API's pushes no longer say how many commits they had. Pushes
 show from the moment a repository is connected.
 
-translate_history() is pure, so pytest covers it with recorded responses.
+fetch_repository() and fetch_history() only read GitHub, translate_history()
+is pure, and store_history() only writes the database. Everything is fetched
+before anything is stored, so a GitHub error changes nothing.
 """
 
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from github_events import PayloadError, Translation, translate_event
+from sqlalchemy.orm import Session
+
+from deliveries import apply_translation
+from github_api import GitHubClient
+from github_events import CLIENT_UPDATES_LABEL, PayloadError, Translation, translate_event
+from models import Repository
+from repositories import FULL_NAME, check_full_name
 from status_page import ACTIVITY_LIMIT
+
+# One page of each list: the ACTIVITY_LIMIT newest activities come from the
+# most recently changed issues, pull requests and runs.
+PAGE_SIZE = 100
+# Comments on one client-updates issue (github_api.MAX_PAGES pages of 100).
+MAX_COMMENTS = 1000
+
+
+class BackfillError(Exception):
+    """The backfill can't go ahead; the message tells the developer why."""
+
+
+@dataclass(frozen=True)
+class GitHubRepository:
+    """A repository as GitHub describes it now."""
+
+    github_id: int
+    full_name: str
+    default_branch: str
+
+
+@dataclass(frozen=True)
+class BackfillResult:
+    """What store_history() did."""
+
+    added: int  # new activity
+    already_stored: int  # activity a webhook or an earlier backfill had stored
+    notes_written: int
+    checks_state: str | None  # the repository's checks state afterwards
+    skipped: int  # objects GitHub sent that couldn't be translated
 
 
 @dataclass(frozen=True)
@@ -54,6 +92,101 @@ class BackfillPlan:
     notes: list[Translation]
     checks_state: str | None
     skipped: int  # objects GitHub sent that couldn't be translated
+
+
+# ------------------------------------------------------------------ GitHub
+
+
+def fetch_repository(client: GitHubClient, full_name: str) -> GitHubRepository:
+    """Look the repository up on GitHub: its ID, its current name and its default branch.
+
+    Raises ConnectRepositoryError for a malformed name, and GitHubApiError
+    when GitHub refuses (404 for a repository it doesn't have).
+    """
+    body = client.get(f"/repos/{check_full_name(full_name)}")
+    github_id = body.get("id") if isinstance(body, dict) else None
+    current_name = body.get("full_name") if isinstance(body, dict) else None
+    default_branch = body.get("default_branch") if isinstance(body, dict) else None
+    if (
+        not isinstance(github_id, int)
+        or isinstance(github_id, bool)
+        or github_id < 1
+        or not isinstance(current_name, str)
+        or not FULL_NAME.fullmatch(current_name)
+        or not isinstance(default_branch, str)
+        or not default_branch
+    ):
+        raise BackfillError(f"GitHub's answer for {full_name} lacks its ID, name or default branch.")
+    return GitHubRepository(github_id, current_name, default_branch)
+
+
+def fetch_history(client: GitHubClient, repository: GitHubRepository) -> RepositoryHistory:
+    """Read the repository's newest issues, pull requests and CI runs, and its client-updates comments.
+
+    About 5 requests, plus one per page of comments on each client-updates issue.
+    """
+    base = f"/repos/{repository.full_name}"
+    newest_first = {"state": "all", "sort": "updated", "direction": "desc", "per_page": PAGE_SIZE}
+    issues = client.get_list(f"{base}/issues", newest_first, limit=PAGE_SIZE)
+    pulls = client.get_list(f"{base}/pulls", newest_first, limit=PAGE_SIZE)
+    runs = client.get_list(
+        f"{base}/actions/runs",
+        {"branch": repository.default_branch, "exclude_pull_requests": "true", "per_page": PAGE_SIZE},
+        limit=PAGE_SIZE,
+        key="workflow_runs",
+    )
+
+    updates_issues: list[UpdatesIssue] = []
+    labelled = client.get_list(
+        f"{base}/issues", {"labels": CLIENT_UPDATES_LABEL, "state": "all", "per_page": PAGE_SIZE}, limit=PAGE_SIZE
+    )
+    for issue in labelled:
+        number = issue.get("number") if isinstance(issue, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool):
+            continue
+        if issue.get("comments") == 0:
+            continue  # saves a request
+        comments = client.get_list(f"{base}/issues/{number}/comments", {"per_page": PAGE_SIZE}, limit=MAX_COMMENTS)
+        updates_issues.append(UpdatesIssue(issue, comments))
+
+    return RepositoryHistory(
+        github_id=repository.github_id,
+        full_name=repository.full_name,
+        default_branch=repository.default_branch,
+        issues=issues,
+        pulls=pulls,
+        workflow_runs=runs,
+        updates_issues=updates_issues,
+    )
+
+
+# ---------------------------------------------------------------- database
+
+
+def store_history(session: Session, repository: Repository, plan: BackfillPlan) -> BackfillResult:
+    """Store the plan for a connected repository. The caller commits.
+
+    Activity already stored, by a webhook or an earlier backfill, is skipped;
+    notes are written by comment ID, so an edited comment rewrites its note.
+    """
+    added = 0
+    for translation in [*plan.activity, *plan.notes]:
+        if translation.repository_github_id != repository.github_id:
+            raise ValueError("The plan is for another repository.")
+        added += len(apply_translation(session, repository, translation).stored)
+    if plan.checks_state is not None:
+        repository.checks_state = plan.checks_state
+    session.flush()
+    return BackfillResult(
+        added=added,
+        already_stored=len(plan.activity) - added,
+        notes_written=len(plan.notes),
+        checks_state=repository.checks_state,
+        skipped=plan.skipped,
+    )
+
+
+# ---------------------------------------------------------------- translate
 
 
 def translate_history(history: RepositoryHistory, received_at: datetime) -> BackfillPlan:

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 import database
 import models
 from app import app
+from conftest import FakeGitHub
 from seed import DEMO_PROJECT_SLUG, seed_demo_project
 
 # A GitHub repository ID that real repositories won't have for a long time.
@@ -66,15 +67,12 @@ class TestRefusedBeforeTheDatabase:
         assert result.exit_code == 2  # click's usage error
         assert "--github-id" in result.output
 
-    @pytest.mark.parametrize("missing", ["--github-id", "--display-name"])
-    def test_github_id_and_display_name_are_required(self, missing: str) -> None:
-        options = {"--github-id": str(TEST_GITHUB_ID), "--display-name": "Website"}
-        del options[missing]
-
-        result = connect_repo("octo-org/website", *[part for option in options.items() for part in option])
+    def test_display_name_is_required(self) -> None:
+        # --github-id isn't: it's looked up on GitHub when left out.
+        result = connect_repo("octo-org/website", "--github-id", str(TEST_GITHUB_ID))
 
         assert result.exit_code == 2
-        assert f"Missing option '{missing}'" in result.output
+        assert "Missing option '--display-name'" in result.output
 
 
 @pytest.fixture
@@ -176,3 +174,69 @@ def test_a_github_id_can_only_be_connected_once(app_session: Session, project_sl
     repository = connected(app_session)
     assert repository is not None
     assert repository.display_name == "Website"
+
+
+# ------------------------------------------------ looking the ID up on GitHub
+
+GITHUB_ID = 9_000_000_000_101  # octo-org/website in the recorded GitHub responses
+
+
+@pytest.fixture
+def no_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "")
+
+
+@pytest.mark.database
+@pytest.mark.usefixtures("no_token")
+def test_without_a_github_id_it_is_looked_up_on_github(
+    app_session: Session, project_slug: str, github: FakeGitHub
+) -> None:
+    result = connect_repo("Octo-Org/Website", "--display-name", "Website", "--project", project_slug)
+
+    assert result.exit_code == 0, result.output
+    assert f"Connected octo-org/website (GitHub ID {GITHUB_ID})" in result.output
+    repository = connected(app_session, GITHUB_ID)
+    assert repository is not None
+    assert repository.full_name == "octo-org/website"  # as GitHub spells it
+    assert len(github.requests) == 1  # the lookup only: no backfill was asked for
+    assert "Backfilled" not in result.output
+
+
+@pytest.mark.database
+def test_with_a_github_id_and_no_backfill_github_isnt_asked(
+    app_session: Session, project_slug: str, github: FakeGitHub
+) -> None:
+    result = connect_repo(
+        "octo-org/website", "--github-id", str(GITHUB_ID), "--display-name", "Website", "--project", project_slug
+    )
+
+    assert result.exit_code == 0, result.output
+    assert github.requests == []
+
+
+@pytest.mark.database
+@pytest.mark.usefixtures("no_token")
+def test_a_github_id_that_isnt_githubs_is_refused(app_session: Session, project_slug: str, github: FakeGitHub) -> None:
+    result = connect_repo(
+        "octo-org/website", "--github-id", "5", "--display-name", "Website", "--project", project_slug, "--backfill"
+    )
+
+    assert result.exit_code == 1
+    assert f"GitHub says octo-org/website has the ID {GITHUB_ID}, not 5." in result.output
+    assert connected(app_session, 5) is None
+    assert connected(app_session, GITHUB_ID) is None
+
+
+@pytest.mark.database
+@pytest.mark.usefixtures("no_token")
+def test_a_repository_github_doesnt_have_is_reported(
+    app_session: Session, project_slug: str, github: FakeGitHub
+) -> None:
+    github.not_found("/repos/octo-org/website")
+
+    result = connect_repo("octo-org/website", "--display-name", "Website", "--project", project_slug)
+
+    assert result.exit_code == 1
+    assert "GitHub found nothing at /repos/octo-org/website" in result.output
+    assert "Traceback" not in result.output
+    assert connected(app_session, GITHUB_ID) is None
