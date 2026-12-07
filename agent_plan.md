@@ -4,7 +4,7 @@ The goal, scope and definition of done for the work in progress. This file is re
 
 **Feature:** Finishing the MVP: the next three tasks
 **Branch:** each task gets its own branch from `main` (at `6838182`, after the Playground PR, #10). Task 1 was on `feature/client-updates`; task 2 is on `feature/backfill`.
-**Status:** Task 1 is done: merged (PR #12, `9052902`) and deployed on 2026-12-06. Task 2, the backfill, is being built on `feature/backfill`. Its plan below was approved by the user on 2026-12-06. When a task starts, its detailed plan (slices, tests, gotchas) is written under it and approved by the user first.
+**Status:** Task 1 is done: merged (PR #12, `9052902`) and deployed on 2026-12-06. Task 2, the backfill, is built and verified locally on `feature/backfill` (2026-12-06), not pushed yet. Its plan below was approved by the user on 2026-12-06. When a task starts, its detailed plan (slices, tests, gotchas) is written under it and approved by the user first.
 **Last updated:** 2026-12-06
 
 ## Goal
@@ -123,11 +123,11 @@ No migration: the unique `(repository_id, source_key)` constraint already exists
 - In a repository with very frequent CI, check results can fill much of the 50, as they do live.
 
 **Done when:**
-- [ ] Backfilling a repository fills its page. Running it again adds nothing, and a webhook for an event already backfilled adds nothing.
-- [ ] The tests use recorded REST responses in `app/tests/payloads/`, never the network.
-- [ ] `GITHUB_TOKEN` is never printed, and its setup is documented. It's already in `.env.example` and the README's table.
-- [ ] The README item is ticked.
-- [ ] Checked against a real public repository, locally.
+- [x] Backfilling a repository fills its page. Running it again adds nothing, and a webhook for an event already backfilled adds nothing.
+- [x] The tests use recorded REST responses in `app/tests/payloads/`, never the network (a request through the real opener fails the test).
+- [x] `GITHUB_TOKEN` is never printed, and its setup is documented (`docs/setup.md`, step 7).
+- [x] The README item is ticked.
+- [x] Checked against real public repositories, locally: `its-bzak/portfull` (24 items) and `its-bzak/portfull-playground` (20), 5 requests each without a token.
 
 ## Task 3: real repositories behind Acme Bakery
 

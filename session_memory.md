@@ -20,10 +20,11 @@ Current development context for Portfull. Verify against the codebase and Git st
   - Client updates (PR #12, merged as `9052902`), deployed on 2026-12-06.
 - **Branches:**
   - `main` at `9052902`, the same as `origin/main` (checked on 2026-12-06 after PR #12's merge). GitHub has no other branches.
-  - `docs/record-client-updates-deploy`: records the deploy in this file and `agent_plan.md`.
+  - `docs/record-client-updates-deploy`: merged (PR #13, `5ff8163`), which is where `main` is now.
+  - `feature/backfill`: task 2, 6 commits on `main` at `5ff8163`, **not pushed yet**. See "Backfill" below.
   - `feature/client-updates`, `feature/playground`, `feature/live-feed`, `feature/azure-hosting` and `feature/status-page-api` are merged. They're gone from GitHub; the local branches and their stale `origin/` refs can be deleted (`git fetch --prune`).
   - **The GitHub CLI is installed,** logged in as `its-bzak` with the `repo` and `workflow` scopes. It isn't on the PATH of Claude's shells: call `C:\Program Files\GitHub CLI\gh.exe`. PRs can now be opened with `gh pr create`.
-- **Task 1, updates from the developer: done.** Merged (PR #12, `9052902`) and deployed on 2026-12-06; see "Client updates" below. Next is task 2, the backfill.
+- **Task 1, updates from the developer: done.** Merged (PR #12, `9052902`) and deployed on 2026-12-06; see "Client updates" below. Task 2, the backfill, is built and verified locally on `feature/backfill`; see "Backfill" below.
 - **Hosting on Azure:**
   - **Live:** https://portfull.purplerock-1631c0cd.centralus.azurecontainerapps.io
   - **Azure Container Apps, not App Service:**
@@ -58,7 +59,7 @@ Current development context for Portfull. Verify against the codebase and Git st
   - no repositories, activity or webhook deliveries.
 
   Every end-to-end check removed its test rows.
-- **Tests (2026-12-06, `feature/client-updates`):** 429 passed with SQL Server running. With `DATABASE_URL` blank, 324 pass and 105 are skipped.
+- **Tests (2026-12-06, `feature/backfill`):** 515 passed with SQL Server running. With `DATABASE_URL` blank, 388 pass and 127 are skipped.
 - **This machine's clock is about 1.06 s fast,** and Windows isn't syncing it (`w32tm /query /status`: "Local CMOS Clock"). Times compared with another machine's clock, such as GitHub's `delivered_at`, carry that offset. Fixing it needs an administrator: `w32tm /resync`.
 - **Docker Desktop** doesn't start with Windows on this machine. Start it before `docker compose up -d`; on 2026-12-06 it took about a minute to be ready.
 - **This machine:**
@@ -79,6 +80,44 @@ Current development context for Portfull. Verify against the codebase and Git st
 - **Python environment:** `.venv/` is at the repo root (Python 3.14.2). The old `app/venv/` still exists, unused, and can be deleted.
 - **Not built yet:** the backfill.
 - **The user's `.env`** has `DATABASE_URL` and `MSSQL_SA_PASSWORD` set, but no `GITHUB_WEBHOOK_SECRET`. Until it's set, the webhook endpoint answers 500 locally, by design. This was checked with lengths and booleans only.
+
+## Backfill (2026-12-06)
+
+- **Built, on `feature/backfill`, one commit per slice:**
+  - `8d5182d` the plan (`agent_plan.md`, task 2);
+  - `4bb4f8c` `deliveries.apply_translation()`, `record_delivery()`'s storing half, with no change in behaviour;
+  - `4358817` `app/github_api.py`: `GitHubClient` over urllib; pagination; requests and redirects only to `https://api.github.com/`; errors that explain the rate limit, 401 and 404; the token never in a message;
+  - `616bd93` `backfill.translate_history()` (pure) and the recorded REST responses `app/tests/payloads/rest_*.json`;
+  - `55d598a` `fetch_repository()`, `fetch_history()`, `store_history()`, `flask backfill`, and `connect-repo --backfill` with an optional `--github-id`;
+  - then the docs: README, `docs/setup.md` (step 7), `docs/deploy.md`, CLAUDE.md, `.env.example`, `repository.md`, this file.
+- **User decisions (2026-12-06):** pushes left out; the 50 newest items per repository.
+- **Claude's calls, approved with the plan:**
+  - the token is optional;
+  - the webhook translators are reused, with each REST object wrapped as a webhook payload;
+  - `--github-id` is looked up when left out;
+  - GitHub is read first, then the database;
+  - repositories are matched by GitHub ID.
+- **Verified locally (2026-12-06), against real public repositories, without a token:**
+  - `connect-repo --backfill` on `its-bzak/portfull`: 24 items, a "Ready for review" and a "Finished and added" for each of the 12 merged PRs. On `its-bzak/portfull-playground`: 20 items, checks passing. 5 requests each.
+  - Running it again: 0 new. Odd casing resolved to GitHub's spelling. A missing repository: a clear 404 message.
+  - A signed `pull_request` delivery for backfilled PR #13: 200 with `activity: 0`. A new issue: `activity: 1`.
+  - Headless Chrome: 7 of 7 checks; 45 items, both repositories, no overflow, no console errors.
+  - Everything was removed afterwards: the throwaway project, its rows, the two deliveries and the secret file. The local database is back to Acme Bakery alone.
+- **Discoveries:**
+  - **Bots count as CI.** The Playground repository's backfill shows 14 "Automated checks passed": its issue bot's GitHub Actions runs on `main`. The webhook translator treats every workflow run on the default branch this way. **Open question for the user:** only count runs started by `push` (or `pull_request`), which would change webhooks too.
+  - **The Events API** (since 2025-10-07): a push is `ref`, `head`, `before` and IDs only, kept for 30 days and 300 events.
+  - **Flask 3.1's CLI** loads `.env` only for variables not already set (checked in its source), so `.env.azure` wins under `dotenv run`.
+  - **The client counts requests,** so the output says how many of the 60 an hour were used.
+- **Harnesses (scratchpad, not the repo):**
+  - `backfill_e2e.py`: setup, summary and teardown of a throwaway `e2e-backfill-` project;
+  - `e2e_webhook.py`: signed deliveries to `serve.py`;
+  - `e2e_page.mjs`: the headless Chrome check.
+- **Known limits:**
+  - pushes before the connection aren't loaded;
+  - a draft that became ready gets its "Ready for review" time from when it was opened;
+  - a comment deleted on GitHub while the repository was disconnected keeps its note;
+  - only an issue's latest close is loaded;
+  - CI-heavy repositories fill much of the 50 with checks.
 
 ## Client updates (2026-12-06)
 
@@ -352,7 +391,7 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 1. **Live feed:** done and merged (PR #9).
 2. **The Playground:** done, merged (PR #10) and deployed as `e28f645`. Renew its interaction limits before **2027-06-06**.
 3. **Task 1, developer updates:** done, merged (PR #12) and deployed as `9052902`.
-4. **Task 2, the backfill** (`agent_plan.md`).
+4. **Task 2, the backfill:** built on `feature/backfill`. Next: the user reviews, then push and open the PR. No migration, so a deploy is optional: only `apply_translation()`'s refactor reaches the running app.
 5. **Task 3, demo repositories:**
    - Register webhooks on the demo repositories, pointing at `https://<app host>/webhooks/github`, with `APP_GITHUB_WEBHOOK_SECRET`, including **Issue comments**.
    - Create each repository's `client-updates` issue with its label (`docs/setup.md`), and post real `/update` comments.
@@ -362,6 +401,7 @@ Outcome: A's App Service was blocked by the free trial's quota, so the app runs 
 
 ## Open questions
 
+- **Which workflow runs count as CI?** Today every GitHub Actions run on the default branch does, bots included (found with the backfill, 2026-12-06). Counting only runs started by `push` or `pull_request` would change the webhook translator too. Decide before task 3, whose demo repositories may have bots.
 - **Tunnel:** settled. The demo repositories' webhooks point at the deployed URL, so a tunnel is only for local development and isn't on the MVP's critical path.
 - **Private endpoint for SQL in V1:** it needs the Container Apps environment recreated in a virtual network, which changes the default URL. Do it before the demo webhooks are registered, or put a custom domain in front.
 

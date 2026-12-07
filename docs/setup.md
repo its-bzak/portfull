@@ -112,7 +112,7 @@ When you add the webhook on GitHub, enter the same value as its secret, and choo
 flask --app app/app.py connect-repo OWNER/NAME --github-id 123456789 --display-name "Website"
 ```
 
-- **`--github-id`:** the `id` field at `https://api.github.com/repos/OWNER/NAME`. Webhooks are matched on it, because it stays the same when a repository is renamed or transferred.
+- **`--github-id`:** the `id` field at `https://api.github.com/repos/OWNER/NAME`. Webhooks are matched on it, because it stays the same when a repository is renamed or transferred. Leave it out to have it looked up on GitHub; only then, or with `--backfill` (step 7), does `connect-repo` call GitHub.
 - **`--display-name`:** what the client sees next to the repository's activity.
 - **`--project`:** the project's slug. It defaults to `acme-bakery`, the demo project from step 4.
 
@@ -235,6 +235,47 @@ The rows in `webhook_deliveries` can stay: they're only used to recognise redeli
 
 To remove only some activity, use `flask --app app/app.py list-activity --project acme-bakery`, then `remove-activity` with the IDs it shows.
 
+## 7. Backfill a real repository
+
+Webhooks only report new events, so a newly connected repository's page starts empty. The backfill loads its recent history once, through GitHub's REST API, with no webhook or tunnel:
+- **What it loads:** the 50 newest events among its pull requests (ready for review, merged), issues (opened, resolved) and CI runs on the default branch; the checks state the newest run left; and the developer's `/update` comments on its `client-updates` issue.
+- **How:** each one is translated exactly as its webhook would have been, with the same title and key. So running it again adds nothing, and a later webhook for a backfilled event adds nothing.
+- **What it doesn't load:** pushes. GitHub's REST API keeps no push history, so "changes saved" starts from the connection.
+
+Connect and backfill in one go. The GitHub ID is looked up:
+
+```bash
+flask --app app/app.py connect-repo OWNER/NAME --display-name "Website" --backfill
+```
+
+Or backfill a repository that's already connected, at any time:
+
+```bash
+flask --app app/app.py backfill OWNER/NAME
+```
+
+```text
+Backfilled octo-org/website: 37 new items (13 already there), 2 updates from the developer, checks passing.
+Used 6 GitHub API requests without a token; GitHub allows 60 an hour. Set GITHUB_TOKEN for 5,000.
+Pages already open show it when they reload or reconnect.
+```
+
+Notes:
+- **Everything is read from GitHub before anything is stored,** so a GitHub error (the rate limit, a missing repository) changes nothing.
+- **It runs in its own process,** so open pages see the new items when they reload, not live.
+- **Any GitHub Actions workflow on the default branch counts as a CI run,** including a bot's, such as the Playground's: each completed run shows as "Automated checks passed", as its webhook would.
+- **To remove a backfilled repository,** follow [Remove the test repository](#remove-the-test-repository) with its GitHub ID. Its `/update` messages belong to the project, so delete those too.
+
+### A GitHub token (optional)
+
+Public repositories need no token: GitHub allows 60 unauthenticated requests an hour, and a backfill takes about 6. For more, or for a private repository, create a fine-grained personal access token:
+
+1. On GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. **Expiration:** 90 days or less. **Repository access:** "Public repositories" (read-only). For a private repository, choose "Only select repositories", then the read-only permissions **Issues**, **Pull requests** and **Actions**.
+3. Put it in `.env` as `GITHUB_TOKEN='...'`. Never commit it, paste it into a command line or print it.
+
+The token is sent only to `https://api.github.com/`, and Portfull never prints it, even in error messages. An expired or revoked token gets a message saying so.
+
 ## Optional: a local Playground
 
 The hosted Playground ([playground.md](playground.md)) shows issues opened on a public repository. To work on its page locally, without GitHub, give your database a Playground and connect the placeholder repository to it instead of to Acme Bakery. If it's connected already, remove it first, as in [Remove the test repository](#remove-the-test-repository).
@@ -295,7 +336,8 @@ Then open **Databases → portfull** in Object Explorer. If SSMS lists a local i
 | `alembic revision --autogenerate -m "add x to y"` | Draft a migration from changes to `app/models.py`. Read and edit it before committing; see `migrations/README` |
 | `alembic check` | Report whether the database matches `app/models.py` |
 | `python app/app.py` | Start the app with live updates at http://127.0.0.1:5000 |
-| `flask --app app/app.py connect-repo OWNER/NAME --github-id ID --display-name NAME` | Connect a GitHub repository to a project, so its webhook deliveries are stored |
+| `flask --app app/app.py connect-repo OWNER/NAME [--github-id ID] --display-name NAME [--backfill]` | Connect a GitHub repository to a project, so its webhook deliveries are stored; with `--backfill`, also load its history |
+| `flask --app app/app.py backfill OWNER/NAME` | Load a connected repository's recent history from GitHub (safe to run again; step 7) |
 | `flask --app app/app.py seed-playground` | Add the Playground project (safe to run again) |
 | `flask --app app/app.py list-activity [--project SLUG] [--hours N]` | List a project's recent activity with IDs; the Playground's last 24 hours by default |
 | `flask --app app/app.py remove-activity ID...` | Remove those activity items; all of them, or none if an ID is unknown |
@@ -340,7 +382,7 @@ The secret that signed the delivery isn't the one the server has. Check that `GI
 `GITHUB_WEBHOOK_SECRET` is missing or blank in `.env`, or the app was started before it was set. Set it as in step 6 and restart the app.
 
 **Webhook deliveries are `ignored` with `"reason": "repository not connected"`**
-Connect the repository with `connect-repo`, using its GitHub ID (step 6).
+Connect the repository with `connect-repo` (step 6). A repository connected by name gets its GitHub ID looked up; one connected with `--github-id` must have the right ID.
 
 **The browser's Network tab shows repeated `socket.io` requests with `transport=polling`, and no WebSocket**
 The app was started with `flask run`, whose server has no WebSocket support. Live updates still arrive, over long-polling. Start the app with `python app/app.py` to use a WebSocket, as production does.
